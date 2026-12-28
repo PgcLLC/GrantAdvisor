@@ -1,0 +1,16 @@
+node_modules/
+.npm-cache/
+.env
+.env.*
+!.env.example
+data/
+coverage/
+artifacts/
+*.log
+*.sqlite*
+
+# Local GitHub import checkout (not application source)
+github-import/
+# Encryption keys must never be committed
+*.key
+*.pem
