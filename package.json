@@ -5,6 +5,7 @@
   "type": "module",
   "engines": { "node": ">=22.11.0" },
   "scripts": {
+    "build:vercel": "node scripts/build-vercel.mjs",
     "start": "node --experimental-sqlite apps/api/server.mjs",
     "dev": "node --experimental-sqlite --watch apps/api/server.mjs",
     "test": "node --experimental-sqlite --test tests/*.test.mjs",

@@ -16,7 +16,7 @@ const dayPart=(v)=>!v?'—':new Intl.DateTimeFormat('en-US',{day:'numeric',timeZ
 const monthPart=(v)=>!v?'TBD':new Intl.DateTimeFormat('en-US',{month:'short',timeZone:'UTC'}).format(new Date(v+'T00:00:00Z'));
 const initials=(s)=>s.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
 const base=()=>`/api/v1/tenants/${state.tenant}`;
-async function api(path,method='GET',data){const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-GrantLattice-Request':'1'},...(data===undefined?{}:{body:JSON.stringify(data)})});const result=await response.json();if(!response.ok)throw new Error(result.message||'Request failed');return result;}
+async function api(path,method='GET',data){let response;try{response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-GrantLattice-Request':'1'},...(data===undefined?{}:{body:JSON.stringify(data)})});}catch{throw new Error('The GrantLattice server could not be reached.');}let result;try{result=await response.json();}catch{throw new Error('The GrantLattice server did not return a valid response.');}if(!response.ok){const err=new Error(result.message||'Request failed');err.status=response.status;err.code=result.code;throw err;}return result;}
 let timer;function notify(message){toast.textContent=message;toast.classList.add('visible');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('visible'),3300);}
 const brand=()=>`<div class="brand"><span class="mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>GrantLattice</div>`;
 const tag=(text,kind='neutral')=>`<span class="tag ${kind}">${esc(text)}</span>`;
@@ -69,4 +69,17 @@ document.addEventListener('submit',async e=>{e.preventDefault();try{const f=new 
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('.dialog-backdrop')?.remove();});
 // CSP permits only the local stylesheet; setting individual style properties is safe for numeric chart widths.
 new MutationObserver(()=>{document.querySelectorAll('[data-width]').forEach(el=>{el.style.width=`${Math.max(0,Math.min(100,Number(el.dataset.width)))}%`;el.removeAttribute('data-width');});}).observe(app,{childList:true,subtree:true});
-try{state.user=await api('/api/v1/me');await enter();}catch{loginView();}
+function connectionView(message){
+  state.user=null;
+  app.innerHTML=`<div class="login"><section class="login-left">${brand()}<div><div class="eyebrow">Funding intelligence</div><h1>From opportunity to impact.</h1><p>Discover funding, prepare stronger applications, and keep every commitment connected to the evidence.</p></div><div class="mini">GrantLattice · Hosted preview</div></section><section class="login-right"><div class="login-box"><h2>GrantLattice is loading your workspace</h2><p>The website is online. Workspace access is unavailable until the application server is ready.</p><div class="status-line"><span>Website</span>${tag('Online','green')}</div><div class="status-line"><span>Application server</span>${tag('Unavailable','amber')}</div><div class="status-line"><span>Client data access</span>${tag('Disabled','neutral')}</div><p class="muted" role="status">${esc(message)}</p><button class="btn primary" id="retry-connection">Check connection again</button><small>No sign-in or document upload is available while this connection is offline.</small></div></section></div>`;
+  document.querySelector('#retry-connection').addEventListener('click',start,{once:true});
+}
+async function start(){
+  try{
+    const health=await api('/api/v1/health');
+    if(health.status!=='ok')throw new Error('The application server is not ready.');
+    if(health.environment!=='local-demo')throw new Error('Hosted authentication is not configured yet.');
+    try{state.user=await api('/api/v1/me');await enter();}catch(e){if(e.status===401)loginView();else throw e;}
+  }catch(e){connectionView(e.message);}
+}
+await start();
