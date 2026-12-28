@@ -79,15 +79,20 @@ export async function deploy({env=process.env,request=fetch,pause=sleep,files}={
   if(home.status!==200||!(await home.text()).includes('GrantLattice'))throw Error('Frontend smoke check failed at '+url);
   const style=await get('/styles.css');
   if(style.status!==200||!style.headers.get('content-type')?.includes('text/css'))throw Error('Stylesheet smoke check failed.');
-  const health=await get('/api/v1/health');
-  if(health.status!==503||(await health.json()).code!=='BACKEND_NOT_CONFIGURED')throw Error('Expected fail-closed hosted backend status.');
+  const health=await get('/api/v1/health'),status=await health.json();
+  if(branch==='main'){
+    if(health.status!==503||status.code!=='BACKEND_NOT_CONFIGURED')throw Error('Expected fail-closed production backend status.');
+  }else{
+    if(health.status!==200||status.environment!=='staging-identity'||status.database!=='supabase'||status.schemaVersion!=='20261228000200')throw Error('Staging database connection verification failed.');
+    const me=await get('/api/v1/me');if(me.status!==401)throw Error('Staging anonymous identity access was not denied.');
+  }
   return {id:created.id,url,uniqueUrl,verified:true};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   try{
     const result=await deploy();
-    const summary='Vercel deployment: '+result.id+'\nURL: '+result.url+'\nFrontend / API smoke check: '+(result.verified?'passed (backend intentionally unavailable)':'requires authenticated browser verification')+'\n';
+    const summary='Vercel deployment: '+result.id+'\nURL: '+result.url+'\nFrontend / API smoke check: '+(result.verified?'passed for requested environment':'requires authenticated browser verification')+'\n';
     console.log(summary);
     if(process.env.GITHUB_STEP_SUMMARY)await appendFile(process.env.GITHUB_STEP_SUMMARY,summary);
   }catch(error){console.error(error.message);process.exitCode=1;}

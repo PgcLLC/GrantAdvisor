@@ -29,10 +29,11 @@ test('deployment guards target the correct project; access token stays on API do
     assert.equal(options.headers.Authorization,undefined);
     if(u.pathname==='/')return new Response('<title>GrantLattice</title>');
     if(u.pathname==='/styles.css')return new Response('body{}',{headers:{'content-type':'text/css'}});
-    if(u.pathname==='/api/v1/health')return Response.json({code:'BACKEND_NOT_CONFIGURED'},{status:503});
+    if(u.pathname==='/api/v1/health')return Response.json({status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:'20261228000200'});
+    if(u.pathname==='/api/v1/me')return Response.json({code:'UNAUTHENTICATED'},{status:401});
     throw Error('Unexpected request');
   };
   const result=await deploy({env,request,files,pause:async()=>{}});
-  assert.equal(result.verified,true);assert.equal(calls.length,5);
+  assert.equal(result.verified,true);assert.equal(calls.length,6);
   await assert.rejects(deploy({env:{...env,GITHUB_REPOSITORY:'other/repo'},request,files}),/authorized/);
 });

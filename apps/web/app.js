@@ -78,8 +78,22 @@ async function start(){
   try{
     const health=await api('/api/v1/health');
     if(health.status!=='ok')throw new Error('The application server is not ready.');
+    if(health.environment==='staging-identity'){
+      try{const user=await api('/api/v1/me');hostedIdentityView(user);}catch(e){if([401,403].includes(e.status))hostedIdentityView(null,e.status===403?e.message:'');else throw e;}
+      return;
+    }
     if(health.environment!=='local-demo')throw new Error('Hosted authentication is not configured yet.');
     try{state.user=await api('/api/v1/me');await enter();}catch(e){if(e.status===401)loginView();else throw e;}
   }catch(e){connectionView(e.message);}
+}
+function hostedIdentityView(user,message=''){
+  state.user=null;
+  const membershipRows=(user?.memberships||[]).map(m=>`<div class="status-line"><span>${esc(m.name)}</span>${tag(m.role,'green')}</div>`).join('');
+  app.innerHTML=`<div class="login"><section class="login-left">${brand()}<div><div class="eyebrow">Funding intelligence</div><h1>From opportunity to impact.</h1><p>Discover funding, prepare stronger applications, and keep every commitment connected to the evidence.</p></div><div class="mini">GrantLattice · Staging identity pilot</div></section><section class="login-right"><div class="login-box"><div class="eyebrow">Secure staging workspace</div>${user?`<h2>Welcome, ${esc(user.name)}</h2><p>Your authenticated identity and assigned access are verified by Supabase.</p><div class="status-line"><span>Database</span>${tag('Connected','green')}</div>${user.platform_role?`<div class="status-line"><span>Platform role</span>${tag(user.platform_role,'green')}</div>`:''}${membershipRows||'<p class="muted">No organization memberships assigned.</p>'}<div class="layout-note">Grant writing, funding discovery, documents and consulting workflows are disabled until their database adapters are reviewed.</div><button class="btn" id="hosted-logout">Sign out</button>`:`<h2>Sign in to GrantLattice</h2><p>Staging access is by invitation only. Use your authorized staging account.</p><div class="status-line"><span>Database</span>${tag('Connected','green')}</div><form id="hosted-login" class="login-form"><div class="form-group"><label for="hosted-email">Email</label><input class="input" id="hosted-email" name="email" type="email" autocomplete="username" required maxlength="254"></div><div class="form-group"><label for="hosted-password">Password</label><input class="input" id="hosted-password" name="password" type="password" autocomplete="current-password" required></div><button class="btn primary" type="submit">Sign in</button><p id="hosted-error" class="error" role="alert">${esc(message)}</p></form><small>Only identity and assigned workspace access are enabled in this pilot. Do not enter client data.</small>`}</div></section></div>`;
+  document.querySelector('#hosted-login')?.addEventListener('submit',async e=>{
+    e.preventDefault();const form=e.currentTarget,values=new FormData(form),button=form.querySelector('button');button.disabled=true;document.querySelector('#hosted-error').textContent='';
+    try{const profile=await api('/api/v1/login','POST',{email:values.get('email'),password:values.get('password')});form.reset();hostedIdentityView(profile);}catch(err){form.querySelector('#hosted-password').value='';document.querySelector('#hosted-error').textContent=err.message;button.disabled=false;}
+  });
+  document.querySelector('#hosted-logout')?.addEventListener('click',async()=>{try{await api('/api/v1/logout','POST',{});hostedIdentityView(null);}catch(err){notify(err.message);}});
 }
 await start();
