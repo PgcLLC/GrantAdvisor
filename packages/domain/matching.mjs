@@ -1,0 +1,19 @@
+const stop=new Set('a an and are as at be by for from in into is it of on or our that the their this to we with will through organizations organization grant grants fund funding program programs support initiative services united states community improve project projects'.split(' '));
+const synonyms={education:['learning','literacy','school','student','youth','training','skills'],health:['healthcare','wellness','preventative','medical','nutrition'],environment:['climate','adaptation','resilience','conservation','sustainable'],innovation:['technology','digital','enterprise','pilot'],inclusion:['inclusive','equitable','equity','access','accessibility'],arts:['creative','culture','cultural']};
+function tokens(text){let raw=String(text||'').toLowerCase().match(/[a-z]{3,}/g)||[];const set=new Set(raw.filter(t=>!stop.has(t)));for(const [concept,words] of Object.entries(synonyms))if(set.has(concept)||words.some(w=>set.has(w)))set.add(concept);return set;}
+export function matchOpportunity(org,facts,o){
+  const usable=facts.filter(f=>['Mission','Program','Funding focus','Outcome','Capacity'].includes(f.field));
+  const orgTokens=tokens([org.mission,...usable.map(f=>f.value)].join(' '));const grantTokens=tokens([o.title,o.sector,o.description].join(' '));
+  const matches=[...orgTokens].filter(t=>grantTokens.has(t)).sort();
+  const evidence=usable.filter(f=>[...tokens(f.value)].some(t=>grantTokens.has(t))).slice(0,5).map(f=>({id:f.id,field:f.field,filename:f.filename,line:f.source_line,version:f.version}));
+  const type=o.applicant_type||'';let eligibility='Needs review',typeReason='Applicant categories unavailable or ambiguous; review official guidance.';
+  if(o.source_kind==='synthetic'){if(type===org.legal_type){eligibility='Potential match';typeReason='Sample applicant type matches organization profile.';}else{eligibility='Possible mismatch';typeReason='Sample applicant type differs from organization profile.';}}
+  else if(type&&type.toLowerCase().includes('nonprofit')&&org.legal_type==='Nonprofit'){eligibility='Potential match';typeReason='Published categories include nonprofits; tax status and all other restrictions still need review.';}
+  else if(type&&type.toLowerCase().includes('small business')&&org.legal_type==='Small business'){eligibility='Potential match';typeReason='Published categories include small businesses; all restrictions still need review.';}
+  if(o.source_kind==='synthetic'&&o.geography!==org.geography){eligibility='Possible mismatch';typeReason+=' Sample geography differs.';}
+  const expired=o.deadline&&o.deadline<new Date().toISOString().slice(0,10);if(o.status==='Closed'||expired){eligibility='Closed / past date';typeReason='Closing date has passed or source reports closed; verify with funder.';}
+  const alignment=Math.min(100,matches.length*20);const components=[{label:'Mission / program alignment',weight:70,score:alignment}];
+  if(eligibility==='Potential match')components.push({label:'Applicant category',weight:30,score:100});else if(eligibility==='Possible mismatch'||eligibility==='Closed / past date')components.push({label:'Applicant or availability concern',weight:30,score:0});
+  const weight=components.reduce((s,c)=>s+c.weight,0),score=Math.round(components.reduce((s,c)=>s+c.weight*c.score,0)/weight);
+  return {eligibility,score,match_terms:matches.slice(0,12),evidence,components,reasons:[typeReason,matches.length?`Shared mission/program terms: ${matches.slice(0,7).join(', ')}.`:'No clear mission/program term overlap found.',o.source_kind==='grants.gov'?'Federal source; geographic or program-specific eligibility is not confirmed.':'Fictional demonstration opportunity.',facts.length?`${facts.length} current verified organization fact(s) available.`:'No verified evidence facts yet; profile is used.'],limitations:'Heuristic fit, not a win probability or legal eligibility determination. Unknown factors are omitted. Review full funder instructions.'};
+}

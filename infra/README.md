@@ -1,0 +1,3 @@
+# Infrastructure baseline
+
+Local-only Node HTTP server binds to loopback, with SQLite data excluded from source control. `migrations/001_foundation.postgres.sql` is the proposed initial PostgreSQL migration, not run in this environment. Validate database role separation, RLS, composite keys, transaction tenant context and negative tests against real PostgreSQL before staging. No cloud resources have been provisioned. Next steps: select cloud/region, configure managed identity and secret store, create separate staging database and private object storage, decide queue and worker runtime, and deploy after test and security review. The GitHub workflow is a CI template; it has not run remotely.

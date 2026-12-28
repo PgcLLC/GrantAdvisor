@@ -1,0 +1,53 @@
+name: Validate release candidate (no deployment)
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Candidate environment (not a live deployment)
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+permissions:
+  contents: read
+concurrency:
+  group: release-candidate-${{ inputs.target }}
+  cancel-in-progress: false
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Enforce environment branch mapping
+        env:
+          TARGET: ${{ inputs.target }}
+          REF: ${{ github.ref }}
+        run: |
+          case "$TARGET:$REF" in
+            staging:refs/heads/staging|production:refs/heads/main) ;;
+            *) echo "Candidate environment does not match the selected branch"; exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm run check
+      - run: npm test
+      - name: Package verified commit
+        shell: bash
+        run: |
+          mkdir -p candidate
+          git archive --format=zip --output=candidate/grantlattice-source.zip HEAD
+          cd candidate
+          sha256sum grantlattice-source.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grantlattice-${{ inputs.target }}-${{ github.sha }}
+          path: candidate/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Report candidate status
+        run: echo "Validated source artifact only; no infrastructure or application deployment occurred."

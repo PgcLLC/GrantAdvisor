@@ -1,0 +1,9 @@
+export const U='u-north',T='tenant-north',A='u-andrea',G='g-n-1',H='tenant-horizon',HUSER='u-horizon';
+export const shift=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10),today=shift(0);
+export const upload=(s,filename,content,documentId)=>s.uploadDocument(U,T,{filename,category:'Program evidence',mime:'text/plain',contentBase64:Buffer.from(content).toString('base64'),...(documentId?{documentId}:{})});
+export const leadBody=(overrides={})=>({serviceId:'proposal-review',message:'Fictional client requests a proposal readiness review.',contactPreference:'In-app',grantId:G,versionIds:[],days:30,consent:true,...overrides});
+export const quoteBody=(overrides={})=>({title:'Proposal readiness review',scope:'Review the selected source and prepare recommendations.',deliverables:'Written recommendations and prioritized revision checklist.',cents:125000,currency:'USD',expiry:shift(10),due:shift(30),terms:'Fictional manual quote; no guarantee of funding. Payment externally.',confirmed:true,...overrides});
+export function cmd(s,cid,action,body={},client=false,user=client?U:A,tid=client?T:null){const revision=s.consultingView(user,tid,cid).revision;return s.consultingCommand(user,tid,cid,action,{revision,...body});}
+export function qualify(s,cid){cmd(s,cid,'triage',{status:'Triaged',notes:'Initial fit reviewed.'});return cmd(s,cid,'triage',{status:'Qualified',notes:'Qualified explicit request.'});}
+export function accepted(s,cid){qualify(s,cid);let v=cmd(s,cid,'quote-send',quoteBody());const q=v.quotes[0];v=cmd(s,cid,'quote-accept',{quoteId:q.id,hash:q.hash,confirmed:true},true);return cmd(s,cid,'engagement-start',{confirmed:true});}
+export function createActiveCase(s,overrides={}){const doc=upload(s,'demo-program.txt','Fictional program evidence: community literacy.');const v=s.consultingCreate(U,T,leadBody({versionIds:[doc.version_id],...overrides}));return {doc,v:accepted(s,v.id),cid:v.id};}

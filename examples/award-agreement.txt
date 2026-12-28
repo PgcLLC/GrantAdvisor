@@ -1,0 +1,9 @@
+FICTIONAL DEMONSTRATION AWARD - not an official funding decision.
+Award reference: DEMO-AWARD-001
+Award amount: 10000.00
+Award currency: USD
+Award start: 2026-12-01
+Award end: 2027-12-31
+Restriction: Grant funds must cover approved project costs only.
+Obligation: Submit a documented activity report.
+Obligation: Maintain evidence of eligible expenditure.
