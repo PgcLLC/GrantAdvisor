@@ -8,6 +8,14 @@ on:
     paths: ['.github/workflows/irs-philanthropy-discovery.yml']
   workflow_dispatch:
     inputs:
+      load_counties:
+        description: 'Load the 2020 Census reference into migrated staging only (skip IRS import)'
+        type: boolean
+        default: false
+      verify_only:
+        description: 'Check staging readiness and alert timestamp without importing'
+        type: boolean
+        default: false
       max_filings:
         description: 'Maximum 990-PF filings to parse (1–250)'
         default: '100'
@@ -23,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   ingest:
-    if: github.repository == 'PgcLLC/GrantAdvisor' && github.ref == 'refs/heads/main' && (github.event_name != 'push' || contains(github.event.head_commit.message, '[import-irs-staging]') || contains(github.event.head_commit.message, '[verify-irs-staging]'))
+    if: github.repository == 'PgcLLC/GrantAdvisor' && github.ref == 'refs/heads/main' && (github.event_name != 'push' || contains(github.event.head_commit.message, '[import-irs-staging]') || contains(github.event.head_commit.message, '[verify-irs-staging]') || contains(github.event.head_commit.message, '[load-counties-staging]'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: philanthropy-staging
@@ -34,9 +42,9 @@ jobs:
           ref: staging
           persist-credentials: false
       - name: Test private-foundation parser
-        run: python3 -m unittest discover -s tests -p 'test_irs_discovery.py'
+        run: python3 -m unittest discover -s tests -p 'test_irs*.py'
       - name: Import official IRS public XML archives into staging
-        if: github.event_name != 'push' || contains(github.event.head_commit.message, '[import-irs-staging]')
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.load_counties && !inputs.verify_only) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[import-irs-staging]'))
         env:
           GL_IRS_INGEST_KEY: ${{ secrets.GL_IRS_INGEST_KEY }}
           GL_IRS_PUBLISHABLE_KEY: ${{ secrets.GL_IRS_PUBLISHABLE_KEY }}
@@ -46,6 +54,12 @@ jobs:
           args=(--max-filings "$MAX_FILINGS")
           if [[ -n "$ARCHIVE" ]]; then args+=(--archive "$ARCHIVE"); fi
           python3 scripts/irs_discovery.py "${args[@]}"
+      - name: Load official Census county reference into migrated staging
+        if: (github.event_name == 'workflow_dispatch' && inputs.load_counties) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[load-counties-staging]'))
+        env:
+          GL_IRS_INGEST_KEY: ${{ secrets.GL_IRS_INGEST_KEY }}
+          GL_IRS_PUBLISHABLE_KEY: ${{ secrets.GL_IRS_PUBLISHABLE_KEY }}
+        run: python3 -m scripts.irs_counties
       - name: Verify staging database import and scheduled alert status
         env:
           GL_IRS_PUBLISHABLE_KEY: ${{ secrets.GL_IRS_PUBLISHABLE_KEY }}
@@ -58,4 +72,12 @@ jobs:
               result = json.load(response)
           assert result['status'] == 'ok' and result['version'] == '20261228000700'
           print('STAGING_STATUS', json.dumps({k:result.get(k) for k in ('version','filings','awards','states','last_import','last_alert_run')}))
+          try:
+              county_req = urllib.request.Request(url.replace('gl_irs_status','gl_irs_county_status'), data=b'{}', headers={'apikey':os.environ['GL_IRS_PUBLISHABLE_KEY'],'Content-Type':'application/json'})
+              with urllib.request.urlopen(county_req, timeout=30) as response:
+                  county = json.load(response)
+              print('COUNTY_STATUS', json.dumps({k:county.get(k) for k in ('status','version','vintage','counties','places','jurisdictions','loaded_at')}))
+          except urllib.error.HTTPError as e:
+              if e.code == 404: print('County migration not applied yet')
+              else: raise
           PY
