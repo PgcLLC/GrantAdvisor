@@ -1,12 +1,9 @@
 -- Staging only: reviewed state, county and municipal funding discovery.
-BEGIN;
-ALTER TABLE grantlattice.local_funding_catalog DROP CONSTRAINT IF EXISTS local_funding_catalog_funder_type_check;
-ALTER TABLE grantlattice.local_funding_catalog ADD CONSTRAINT local_funding_catalog_funder_type_check CHECK(funder_type IN ('Family foundation','Private philanthropy','Community foundation / donor funds','State government','County government','Municipal government'));
-ALTER TABLE grantlattice.local_funding_catalog ADD COLUMN entry_kind text NOT NULL DEFAULT 'program' CHECK(entry_kind IN ('program','directory','opportunity'));
-ALTER TABLE grantlattice.local_funding_catalog ADD COLUMN applicant_tags text[] NOT NULL DEFAULT '{}' CHECK(applicant_tags <@ ARRAY['nonprofit','government','education','business','individual','other']::text[]);
-ALTER TABLE grantlattice.local_funding_catalog ADD CONSTRAINT local_directory_not_actionable CHECK(entry_kind<>'directory' OR access_mode='portal');
--- Each reviewed record has an original funding authority URL, explicit scope and review date.
-CREATE TEMP TABLE government_seed ON COMMIT DROP AS SELECT * FROM jsonb_to_recordset($seed$
+-- A single statement, with in-memory JSON rather than a session-scoped temp table.
+-- Safe to rerun after an interrupted attempt; preserve existing opportunities and their saved grants.
+DO $government_migration$
+DECLARE
+ seed jsonb := $seed$
 [
  {
   "id": "ca-grants-portal",
@@ -1130,20 +1127,46 @@ CREATE TEMP TABLE government_seed ON COMMIT DROP AS SELECT * FROM jsonb_to_recor
   "reviewed_on": "2026-12-29"
  }
 ]
-$seed$::jsonb) AS x(id text,state text,type text,title text,funder text,url text,kind text,mode text,areas jsonb,topics text[],eligibility text,description text,note text,opens date,deadline date,amount numeric,tz text,tags text[],reviewed_on date);
-DO $$BEGIN
- IF EXISTS(SELECT 1 FROM government_seed s WHERE s.url!~'^https://' OR s.reviewed_on<>DATE '2026-12-29' OR NOT grantlattice.irs_valid_filter(s.state,'','',0) OR s.state='' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.areas) a WHERE a->>'state'=s.state)
- OR (s.kind='directory' AND s.mode<>'portal') OR (s.mode='window' AND (s.opens IS NULL OR s.deadline IS NULL OR s.opens>s.deadline)) OR (s.mode='deadline' AND s.deadline IS NULL)
- OR EXISTS(SELECT 1 FROM jsonb_array_elements(s.areas) a WHERE a->>'jurisdiction'='county' AND NOT EXISTS(SELECT 1 FROM grantlattice.irs_counties c WHERE c.state=s.state AND c.fips=a->>'county_fips')))
- THEN RAISE EXCEPTION 'Government seed validation failed (check county reference)' USING ERRCODE='22023'; END IF;
-END $$;
-INSERT INTO grantlattice.opportunities(source_id,external_id,source_kind,source_url,title,funder,sector,geography,amount,currency,deadline,source_timezone,applicant_type,description,status,retrieved_at)
-SELECT 'local-government',s.id,'official',s.url,s.title,s.funder,array_to_string(s.topics,', '),(SELECT string_agg(a->>'label','; ') FROM jsonb_array_elements(s.areas)a),s.amount,CASE WHEN s.amount IS NOT NULL THEN 'USD' END,s.deadline,s.tz,s.eligibility,s.description,s.mode,now() FROM government_seed s;
-INSERT INTO grantlattice.local_funding_catalog(opportunity_id,funder_type,access_mode,areas,topics,eligibility,window_note,opens_on,reviewed_on,entry_kind,applicant_tags)
-SELECT o.id,s.type,s.mode,s.areas,s.topics,s.eligibility,s.note,s.opens,s.reviewed_on,s.kind,s.tags FROM government_seed s JOIN grantlattice.opportunities o ON o.source_id='local-government' AND o.external_id=s.id;
-INSERT INTO grantlattice.opportunity_versions(opportunity_id,version_hash,retrieved_at,source_url,snapshot_json)
-SELECT o.id,encode(extensions.digest(convert_to(to_jsonb(s)::text,'UTF8'),'sha256'),'hex'),now(),s.url,to_jsonb(s) FROM government_seed s JOIN grantlattice.opportunities o ON o.source_id='local-government' AND o.external_id=s.id;
+$seed$::jsonb;
+ s record;
+ oid uuid;
+ v_hash text;
+BEGIN
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('grantlattice-government-funding-20261229000200',0));
+ ALTER TABLE grantlattice.local_funding_catalog DROP CONSTRAINT IF EXISTS local_funding_catalog_funder_type_check;
+ ALTER TABLE grantlattice.local_funding_catalog ADD CONSTRAINT local_funding_catalog_funder_type_check CHECK(funder_type IN ('Family foundation','Private philanthropy','Community foundation / donor funds','State government','County government','Municipal government'));
+ ALTER TABLE grantlattice.local_funding_catalog ADD COLUMN IF NOT EXISTS entry_kind text NOT NULL DEFAULT 'program' CHECK(entry_kind IN ('program','directory','opportunity'));
+ ALTER TABLE grantlattice.local_funding_catalog ADD COLUMN IF NOT EXISTS applicant_tags text[] NOT NULL DEFAULT '{}' CHECK(applicant_tags <@ ARRAY['nonprofit','government','education','business','individual','other']::text[]);
+ ALTER TABLE grantlattice.local_funding_catalog DROP CONSTRAINT IF EXISTS local_directory_not_actionable;
+ ALTER TABLE grantlattice.local_funding_catalog ADD CONSTRAINT local_directory_not_actionable CHECK(entry_kind<>'directory' OR access_mode='portal');
 
+ -- Seed from an in-memory recordset. No table or state needs to survive a statement boundary.
+ FOR s IN SELECT * FROM jsonb_to_recordset(seed) AS x(id text,state text,type text,title text,funder text,url text,kind text,mode text,areas jsonb,topics text[],eligibility text,description text,note text,opens date,deadline date,amount numeric,tz text,tags text[],reviewed_on date)
+ LOOP
+  IF s.url!~'^https://' OR s.reviewed_on<>DATE '2026-12-29' OR NOT grantlattice.irs_valid_filter(s.state,'','',0) OR s.state='' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.areas) a WHERE a->>'state'=s.state)
+   OR (s.kind='directory' AND s.mode<>'portal') OR (s.mode='window' AND (s.opens IS NULL OR s.deadline IS NULL OR s.opens>s.deadline)) OR (s.mode='deadline' AND s.deadline IS NULL)
+   OR EXISTS(SELECT 1 FROM jsonb_array_elements(s.areas) a WHERE a->>'jurisdiction'='county' AND NOT EXISTS(SELECT 1 FROM grantlattice.irs_counties c WHERE c.state=s.state AND c.fips=a->>'county_fips'))
+  THEN RAISE EXCEPTION 'Government seed validation failed for % (check county reference)',s.id USING ERRCODE='22023'; END IF;
+
+  SELECT o.id INTO oid FROM grantlattice.opportunities o WHERE o.source_id='local-government' AND o.external_id=s.id;
+  IF NOT FOUND THEN
+   INSERT INTO grantlattice.opportunities(source_id,external_id,source_kind,source_url,title,funder,sector,geography,amount,currency,deadline,source_timezone,applicant_type,description,status,retrieved_at)
+   VALUES ('local-government',s.id,'official',s.url,s.title,s.funder,array_to_string(s.topics,', '),(SELECT string_agg(a->>'label','; ') FROM jsonb_array_elements(s.areas)a),s.amount,CASE WHEN s.amount IS NOT NULL THEN 'USD' END,s.deadline,s.tz,s.eligibility,s.description,s.mode,now())
+   RETURNING id INTO oid;
+  END IF;
+
+  INSERT INTO grantlattice.local_funding_catalog(opportunity_id,funder_type,access_mode,areas,topics,eligibility,window_note,opens_on,reviewed_on,entry_kind,applicant_tags)
+  VALUES (oid,s.type,s.mode,s.areas,s.topics,s.eligibility,s.note,s.opens,s.reviewed_on,s.kind,s.tags)
+  ON CONFLICT(opportunity_id) DO NOTHING;
+
+  v_hash:=encode(extensions.digest(convert_to(to_jsonb(s)::text,'UTF8'),'sha256'),'hex');
+  INSERT INTO grantlattice.opportunity_versions(opportunity_id,version_hash,retrieved_at,source_url,snapshot_json)
+  SELECT oid,v_hash,now(),s.url,to_jsonb(s)
+  WHERE NOT EXISTS(SELECT 1 FROM grantlattice.opportunity_versions v WHERE v.opportunity_id=oid AND v.version_hash=v_hash);
+ END LOOP;
+
+ IF (SELECT count(*) FROM grantlattice.opportunities o JOIN grantlattice.local_funding_catalog l ON l.opportunity_id=o.id WHERE o.source_id='local-government' AND o.external_id IN (SELECT x->>'id' FROM jsonb_array_elements(seed) x))<>jsonb_array_length(seed)
+ THEN RAISE EXCEPTION 'Official government seed is incomplete'; END IF;
 -- Census intersections are discovery signals, not geographic or legal eligibility determinations.
 -- Existing philanthropic records lack a jurisdiction field and retain their original alias semantics.
 CREATE OR REPLACE FUNCTION grantlattice.multi_local_match(s jsonb,a jsonb) RETURNS boolean
@@ -1163,7 +1186,7 @@ LANGUAGE sql STABLE SET search_path='' AS $$
 $$;
 
 -- Non-sensitive readiness/coverage and cron execution state, without inbox or tenant details.
-CREATE FUNCTION public.gl_funding_intelligence_status() RETURNS jsonb
+CREATE OR REPLACE FUNCTION public.gl_funding_intelligence_status() RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  WITH gov AS (
  SELECT l.*,o.deadline,grantlattice.local_status(l.access_mode,l.opens_on,o.deadline,l.reviewed_on,current_date) AS computed_status
@@ -1226,7 +1249,7 @@ BEGIN
  RETURN jsonb_build_object('id',g,'created',created);
 END $$;
 
-CREATE FUNCTION public.gl_multi_catalog_search(p_scopes jsonb,p_topic text,p_min numeric,p_status text,p_offset integer,p_source text,p_level text,p_applicant text) RETURNS jsonb
+CREATE OR REPLACE FUNCTION public.gl_multi_catalog_search(p_scopes jsonb,p_topic text,p_min numeric,p_status text,p_offset integer,p_source text,p_level text,p_applicant text) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 DECLARE scopes jsonb;n integer;r jsonb;
 BEGIN
@@ -1315,4 +1338,5 @@ REVOKE ALL ON FUNCTION public.gl_funding_intelligence_status(),public.gl_multi_c
 GRANT EXECUTE ON FUNCTION public.gl_funding_intelligence_status() TO anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.gl_multi_catalog_search(jsonb,text,numeric,text,integer,text,text,text) TO authenticated;
 NOTIFY pgrst,'reload schema';
-COMMIT;
+END;
+$government_migration$;

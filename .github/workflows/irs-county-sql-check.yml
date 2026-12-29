@@ -42,4 +42,6 @@ jobs:
 
           psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f tests/irs_county_sql_government_setup.sql
           psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f supabase/migrations/20261229000200_government_funding_intelligence.sql
+          # Rerunning a successful or partially applied migration must preserve the seed records.
+          psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f supabase/migrations/20261229000200_government_funding_intelligence.sql
           psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f tests/irs_county_sql_government_assert.sql
