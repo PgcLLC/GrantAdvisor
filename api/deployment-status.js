@@ -1,5 +1,9 @@
 // Staging-only, server-side Supabase identity gateway. Production remains closed.
 // No service-role key, demo DB, user-supplied upstream URL, refresh token, or table CRUD.
+import {createHmac,createHash,createCipheriv,createDecipheriv,randomBytes,randomUUID} from 'node:crypto';
+const pipelineVersion='20261228000400';
+const bucket='grantlattice-staging-private';
+const pipelineRoutes=['pipeline','grant-save','grant-refresh','grant-transition','document-upload','document-preview'];
 const origin='https://eslnhqlukedkrxcajowo.supabase.co';
 const version='20261228000200';
 const workspaceVersion='20261228000300';
@@ -12,18 +16,24 @@ const failure=(status,code,message)=>Object.assign(Error(message),{status,code})
 function clearCookie(res){res.setHeader('Set-Cookie',`${cookie}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`);}
 function readCookie(req){const matches=(req.headers?.cookie||'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(cookie+'='));const v=matches.length===1?matches[0].slice(cookie.length+1):null;return jwt(v)?v:null;}
 function route(req){const u=new URL(req.url||'/','https://grantlattice.invalid');return u.pathname.startsWith('/api/v1/')?u.pathname.slice(8):u.pathname==='/api/deployment-status'?u.searchParams.get('gl_route'):null;}
-async function jsonBody(req){
+async function jsonBody(req,limit=4096){
   const h=req.headers||{};
-  if(!String(h['content-type']||'').startsWith('application/json')||Number(h['content-length'])>4096)throw failure(400,'INVALID_REQUEST','Invalid request.');
+  if(!String(h['content-type']||'').startsWith('application/json')||Number(h['content-length'])>limit)throw failure(400,'INVALID_REQUEST','Invalid request.');
   let data=req.body;
-  if(data===undefined){let size=0;const chunks=[];for await(const b of req){size+=b.length;if(size>4096)throw failure(400,'INVALID_REQUEST','Invalid request.');chunks.push(b);}data=Buffer.concat(chunks).toString('utf8');}
+  if(data===undefined){let size=0;const chunks=[];for await(const b of req){size+=b.length;if(size>limit)throw failure(400,'INVALID_REQUEST','Invalid request.');chunks.push(b);}data=Buffer.concat(chunks).toString('utf8');}
   if(typeof data==='string'){try{data=JSON.parse(data);}catch{throw failure(400,'INVALID_REQUEST','Invalid request.');}}
-  if(!data||typeof data!=='object'||Array.isArray(data)||Buffer.byteLength(JSON.stringify(data))>4096)throw failure(400,'INVALID_REQUEST','Invalid request.');
+  if(!data||typeof data!=='object'||Array.isArray(data)||Buffer.byteLength(JSON.stringify(data))>limit)throw failure(400,'INVALID_REQUEST','Invalid request.');
   return data;
 }
 export function createHandler({env=process.env,request=fetch}={}){
   const key=env.SUPABASE_PUBLISHABLE_KEY;
   const enabled=env.VERCEL_TARGET_ENV==='staging'&&env.GRANTLATTICE_STAGING_AUTH==='1'&&typeof key==='string'&&/^sb_publishable_[A-Za-z0-9_-]+$/.test(key);
+  const runtimeKey=/^[0-9a-f]{64}$/.test(env.GL_STAGING_RUNTIME_KEY||'')?Buffer.from(env.GL_STAGING_RUNTIME_KEY,'hex'):null;
+  const mac=value=>createHmac('sha256',runtimeKey).update(value).digest('hex');
+  const documentKey=runtimeKey?createHmac('sha256',runtimeKey).update('grantlattice-staging-document-key-v1').digest():null;
+  const signed=(action,user,tenant,payload)=>{const p_payload=JSON.stringify({action,actor:user.id,tenant,issued:Math.floor(Date.now()/1000),...payload});return {p_payload,p_mac:mac(p_payload)};};
+  function member(user,tenant,roles){if(!uuid.test(tenant||'')||user.platform_role||!user.memberships.some(m=>m.id===tenant&&roles.includes(m.role)))throw failure(403,'ACCESS_DENIED','This operation is not authorized.');}
+  async function storage(path,token,method='GET',body){return request(origin+'/storage/v1/object/'+path,{method,redirect:'error',signal:AbortSignal.timeout(12000),headers:{apikey:key,Authorization:'Bearer '+token,...(body?{'Content-Type':'application/octet-stream','x-upsert':'false'}:{})},...(body?{body}:{})});}
   async function upstream(path,{method='GET',token,data}={}){
     const response=await request(origin+path,{method,redirect:'error',signal:AbortSignal.timeout(9000),headers:{apikey:key,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data===undefined?{}:{body:JSON.stringify(data)})});
     if(!response.ok)return {ok:false,status:response.status};
@@ -46,9 +56,9 @@ export function createHandler({env=process.env,request=fetch}={}){
     if(!result.ok){if(result.status===401)throw failure(401,'UNAUTHENTICATED','Sign in again.');if(result.status===403)throw failure(403,'ACCESS_DENIED','This operation is not authorized.');if(result.status===409)throw failure(409,'CONFLICT','The record already exists or changed. Reload and try again.');if(result.status===400)throw failure(400,'INVALID_REQUEST','Check your inputs and the current workflow state.');throw failure(503,'WORKFLOW_UNAVAILABLE','The workspace service is temporarily unavailable.');}
     return result.data;
   }
-  async function searchFunding(topic){
+  async function searchFunding(topic,allStatuses=false){
     // Only approved generic public topics leave GrantLattice. Never forward cookies, keys or organization data.
-    const response=await request('https://api.grants.gov/v1/api/search2',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({rows:12,keyword:topic,oppStatuses:'posted|forecasted',startRecordNum:0})});
+    const response=await request('https://api.grants.gov/v1/api/search2',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({rows:12,keyword:topic,oppStatuses:allStatuses?'posted|forecasted|closed|archived':'posted|forecasted',startRecordNum:0})});
     if(!response.ok||Number(response.headers.get('content-length'))>2_000_000||!response.body)throw failure(503,'SOURCE_UNAVAILABLE','Grants.gov is temporarily unavailable.');
     const reader=response.body.getReader(),chunks=[];let size=0;
     try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2_000_000)throw failure(503,'SOURCE_UNAVAILABLE','The source response was too large.');chunks.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}
@@ -56,8 +66,84 @@ export function createHandler({env=process.env,request=fetch}={}){
     if(Number(raw.errorcode)!==0||!Array.isArray(raw.data?.oppHits))throw failure(503,'SOURCE_UNAVAILABLE','Grants.gov did not return a valid result.');
     const clean=v=>String(v??'').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,600);
     const date=v=>{const s=clean(v);const m=s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);const d=m?`${m[3]}-${m[1]}-${m[2]}`:/^\d{4}-\d{2}-\d{2}$/.test(s)?s:null;return d&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d?d:null;};
-    const records=raw.data.oppHits.slice(0,12).filter(o=>/^\d{1,15}$/.test(String(o.id))&&clean(o.title)&&['posted','forecasted'].includes(String(o.oppStatus).toLowerCase())).map(o=>({id:String(o.id),title:clean(o.title),funder:clean(o.agencyName||o.agencyCode)||'Agency not stated',number:clean(o.number),deadline:date(o.closeDate),status:String(o.oppStatus).toLowerCase(),source_url:'https://www.grants.gov/search-results-detail/'+o.id}));
+    const records=raw.data.oppHits.slice(0,12).filter(o=>/^\d{1,15}$/.test(String(o.id))&&clean(o.title)&&(allStatuses?['posted','forecasted','closed','archived']:['posted','forecasted']).includes(String(o.oppStatus).toLowerCase())).map(o=>({id:String(o.id),title:clean(o.title),funder:clean(o.agencyName||o.agencyCode)||'Agency not stated',number:clean(o.number),deadline:date(o.closeDate),status:String(o.oppStatus).toLowerCase(),source_url:'https://www.grants.gov/search-results-detail/'+o.id}));
     return {source:'Grants.gov',retrieved_at:new Date().toISOString(),total:Number.isSafeInteger(raw.data.hitCount)?raw.data.hitCount:null,records};
+  }
+  async function enrich(record){
+    try{
+      const r=await request('https://api.grants.gov/v1/api/fetchOpportunity',{method:'POST',redirect:'error',signal:AbortSignal.timeout(4500),headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({opportunityId:Number(record.id)})});
+      if(!r.ok||!r.body||Number(r.headers.get('content-length'))>2_000_000)return record;
+      const reader=r.body.getReader(),chunks=[];let size=0;try{while(true){const v=await reader.read();if(v.done)break;size+=v.value.byteLength;if(size>2_000_000)return record;chunks.push(Buffer.from(v.value));}}finally{await reader.cancel().catch(()=>{});}
+      const raw=JSON.parse(Buffer.concat(chunks).toString('utf8')),d=raw.data,s=d?.synopsis;
+      if(Number(raw.errorcode)!==0||String(d?.id)!==record.id||!s)return record;
+      const clean=(value,max)=>String(value??'').replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,max);
+      const labels=a=>Array.isArray(a)?a.map(x=>clean(x?.description,180)).filter(Boolean).join('; ').slice(0,1200):'';
+      return {...record,sector:labels(s.fundingActivityCategories),applicant_type:labels(s.applicantTypes),description:clean(s.synopsisDesc,8000),detail_status:'Retrieved'};
+    }catch{return record;}
+  }
+  function match(org,record){
+    const words=s=>new Set(String(s||'').toLowerCase().match(/[a-z]{3,}/g)?.filter(x=>!['the','and','for','with','from','that','this','our','are','through','provide','support','program','organization','community'].includes(x))||[]);
+    const mission=words(org.mission),source=words([record.title,record.sector,record.description].join(' ')),terms=[...mission].filter(x=>source.has(x)).slice(0,10);
+    const score=mission.size?Math.round(100*terms.length/Math.min(Math.max(mission.size,4),10)):null;
+    return {score:score===null?null:Math.min(100,score),terms,applicant_types:record.applicant_type||null,eligibility:'Not verified — check legal type, geography, restrictions and deadline with funder.'};
+  }
+  const transitions=['Evaluating','Pursuing','Drafting','Withdrawn'];
+  const docTypes={'txt':'text/plain','pdf':'application/pdf','docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'};
+  const aad=(tenant,version,sha)=>Buffer.from(tenant+':'+version+':'+sha);
+  async function handlePipeline(path,user,token,data){
+    const tenant=data.tenant_id;
+    if(!runtimeKey)throw failure(503,'PIPELINE_UNAVAILABLE','Staging pipeline configuration is incomplete.');
+    member(user,tenant,path==='pipeline'?['owner','manager','reviewer','viewer']:path==='document-preview'?['owner','manager','reviewer']:['owner','manager']);
+    if(path==='pipeline'){
+      const snap=await rpc('gl_pipeline',token,{p_tenant:tenant});
+      const org=(await rpc('gl_workspace_snapshot',token,{p_tenant_id:tenant})).organization;
+      return {...snap,grants:snap.grants.map(g=>({...g,match:match(org,g)}))};
+    }
+    if(path==='grant-transition'){
+      if(!uuid.test(data.grant_id||'')||!Number.isSafeInteger(data.revision)||data.revision<1||!transitions.includes(data.stage))throw failure(400,'INVALID_REQUEST','Invalid grant transition.');
+      return rpc('gl_transition_grant',token,{p_tenant:tenant,p_grant:data.grant_id,p_revision:data.revision,p_stage:data.stage});
+    }
+    if(path==='grant-save'||path==='grant-refresh'){
+      let topic=data.topic,id=data.external_id,refresh=path==='grant-refresh';
+      if(refresh){
+        const pipeline=await rpc('gl_pipeline',token,{p_tenant:tenant});
+        const g=pipeline.grants.find(x=>x.id===data.grant_id);
+        if(!g)throw failure(403,'ACCESS_DENIED','Grant is not assigned.');
+        topic=g.discovery_topic;id=g.external_id;
+      }
+      if(!publicTopics.includes(topic)||!/^\d{1,15}$/.test(id||''))throw failure(400,'INVALID_REQUEST','Choose an official search result.');
+      const found=(await searchFunding(topic,refresh)).records.find(o=>o.id===id);
+      if(!found)throw failure(409,'SOURCE_CHANGED','The opportunity was not returned by the current source search. Existing saved information is unchanged; check the official link.');
+      const record=await enrich(found);
+      return rpc('gl_save_grant',token,signed('grant.save',user,tenant,{topic,record,refresh}));
+    }
+    if(path==='document-upload'){
+      const {filename,category,base64}=data,ext=typeof filename==='string'?filename.split('.').pop().toLowerCase():'';
+      if(typeof filename!=='string'||filename.length<1||filename.length>180||/[\x00-\x1f\x7f/\\]/.test(filename)||!docTypes[ext]||!['Organization','Financial','Program','Governance','Other'].includes(category)||typeof base64!=='string'||base64.length>2796204||!/^[A-Za-z0-9+/]+={0,2}$/.test(base64))throw failure(400,'INVALID_REQUEST','Choose a TXT, PDF or DOCX file under 2 MB and a category.');
+      const bytes=Buffer.from(base64,'base64');
+      if(!bytes.length||bytes.length>2097152||bytes.toString('base64')!==base64)throw failure(400,'INVALID_REQUEST','Invalid file or file exceeds 2 MB.');
+      if(ext==='txt'){let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw failure(400,'INVALID_REQUEST','TXT files must use UTF-8.');}if(bytes.length>262144||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(t))throw failure(400,'INVALID_REQUEST','TXT files must be plain UTF-8 text under 256 KB.');}
+      if(ext==='pdf'&&bytes.subarray(0,5).toString()!=='%PDF-'||ext==='docx'&&!bytes.subarray(0,4).equals(Buffer.from([80,75,3,4])))throw failure(400,'INVALID_REQUEST','File signature does not match its extension.');
+      const document=randomUUID(),version=randomUUID(),sha256=createHash('sha256').update(bytes).digest('hex');
+      const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',documentKey,iv);cipher.setAAD(aad(tenant,version,sha256));
+      const encrypted=Buffer.concat([iv,cipher.update(bytes),cipher.final(),cipher.getAuthTag()]);
+      await rpc('gl_reserve_document',token,signed('document.reserve',user,tenant,{document,version,filename,category,mime:docTypes[ext],bytes:bytes.length,sha256}));
+      const uploaded=await storage(bucket+'/'+tenant+'/'+version+'.enc',token,'POST',encrypted);
+      if(!uploaded.ok)throw failure(503,'UPLOAD_NOT_COMPLETED','Private upload failed; no document is available. Retry after five minutes.');
+      return rpc('gl_finalize_document',token,signed('document.finalize',user,tenant,{version}));
+    }
+    if(path==='document-preview'){
+      if(!uuid.test(data.version_id||''))throw failure(400,'INVALID_REQUEST','Invalid document.');
+      const v=await rpc('gl_preview_document',token,{p_tenant:tenant,p_version:data.version_id});
+      if(v.id!==data.version_id||!Number.isSafeInteger(v.bytes)||v.bytes<1||v.bytes>262144||!/^[0-9a-f]{64}$/.test(v.sha256))throw failure(503,'DOCUMENT_UNAVAILABLE','Document metadata invalid.');
+      const response=await storage('authenticated/'+bucket+'/'+tenant+'/'+v.id+'.enc',token);
+      if(!response.ok||!response.body||Number(response.headers.get('content-length'))>v.bytes+28)throw failure(503,'DOCUMENT_UNAVAILABLE','Document preview unavailable.');
+      const reader=response.body.getReader(),parts=[];let total=0;try{while(true){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>v.bytes+28)throw Error('Oversized ciphertext');parts.push(Buffer.from(part.value));}}finally{await reader.cancel().catch(()=>{});}
+      const enc=Buffer.concat(parts);if(enc.length!==v.bytes+28)throw Error('Invalid ciphertext');
+      const decipher=createDecipheriv('aes-256-gcm',documentKey,enc.subarray(0,12));decipher.setAAD(aad(tenant,v.id,v.sha256));decipher.setAuthTag(enc.subarray(-16));
+      const plain=Buffer.concat([decipher.update(enc.subarray(12,-16)),decipher.final()]);if(createHash('sha256').update(plain).digest('hex')!==v.sha256)throw Error('Invalid digest');
+      return {filename:v.filename,text:new TextDecoder('utf-8',{fatal:true}).decode(plain)};
+    }
   }
   return async function handler(req,res){
     res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
@@ -70,7 +156,9 @@ export function createHandler({env=process.env,request=fetch}={}){
         if(!health.ok||health.data?.status!=='ok'||health.data?.version!==version)throw failure(503,'DATABASE_UNAVAILABLE','Staging database verification failed.');
         const workspace=await upstream('/rest/v1/rpc/gl_workspace_status',{method:'POST',data:{}});
         const ready=workspace.ok&&workspace.data?.status==='ok'&&workspace.data?.version===workspaceVersion;
-        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:ready?'workspace-v1':'identity-only'});
+        let pipeline=false;
+        if(ready&&runtimeKey){const p=await upstream('/rest/v1/rpc/gl_pipeline_status',{method:'POST',data:{p_mac:mac('grantlattice-health-v1')}});pipeline=p.ok&&p.data?.version===pipelineVersion&&p.data?.status==='ok';}
+        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only'});
       }
       if(method==='POST'){
         const h=req.headers||{};
@@ -101,6 +189,7 @@ export function createHandler({env=process.env,request=fetch}={}){
         return send(200,{ok:true});
       }
       if(path==='me'&&method==='GET')return send(200,await identity(readCookie(req)));
+      if(pipelineRoutes.includes(path)&&method==='POST'){const token=readCookie(req),user=await identity(token),data=await jsonBody(req,path==='document-upload'?2800000:4096);return send(200,await handlePipeline(path,user,token,data));}
       if(['workspace','create-workspace','consulting-request','consulting-transition','funding-search'].includes(path)&&method==='POST'){
         const token=readCookie(req),user=await identity(token),data=await jsonBody(req);
         if(path==='workspace'){
@@ -128,6 +217,13 @@ export function createHandler({env=process.env,request=fetch}={}){
         }
         if(!publicTopics.includes(data.topic)||data.confirm_public!==true)throw failure(400,'INVALID_REQUEST','Choose an approved public topic.');
         if(!user.platform_role&&!user.memberships.length)throw failure(403,'ACCESS_DENIED','Create your authorized workspace first.');
+        if(runtimeKey&&data.tenant_id!==undefined&&data.tenant_id!==null){
+          member(user,data.tenant_id,['owner','manager','reviewer','viewer']);
+          const org=(await rpc('gl_workspace_snapshot',token,{p_tenant_id:data.tenant_id})).organization;
+          const result=await searchFunding(data.topic);
+          const records=await Promise.all(result.records.map((o,i)=>i<4?enrich(o):o));
+          return send(200,{...result,records:records.map(o=>({...o,match:match(org,o)})).sort((a,b)=>(b.match.score??-1)-(a.match.score??-1))});
+        }
         return send(200,await searchFunding(data.topic));
       }
       if(path==='logout'&&method==='POST'){
@@ -140,3 +236,4 @@ export function createHandler({env=process.env,request=fetch}={}){
   };
 }
 export default createHandler();
+

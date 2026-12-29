@@ -14,6 +14,12 @@
     { "source": "/api/v1/consulting-request", "destination": "/api/deployment-status?gl_route=consulting-request" },
     { "source": "/api/v1/consulting-transition", "destination": "/api/deployment-status?gl_route=consulting-transition" },
     { "source": "/api/v1/funding-search", "destination": "/api/deployment-status?gl_route=funding-search" },
+    { "source": "/api/v1/pipeline", "destination": "/api/deployment-status?gl_route=pipeline" },
+    { "source": "/api/v1/grant-save", "destination": "/api/deployment-status?gl_route=grant-save" },
+    { "source": "/api/v1/grant-refresh", "destination": "/api/deployment-status?gl_route=grant-refresh" },
+    { "source": "/api/v1/grant-transition", "destination": "/api/deployment-status?gl_route=grant-transition" },
+    { "source": "/api/v1/document-upload", "destination": "/api/deployment-status?gl_route=document-upload" },
+    { "source": "/api/v1/document-preview", "destination": "/api/deployment-status?gl_route=document-preview" },
     { "source": "/api/v1/:path*", "destination": "/api/deployment-status" }
   ],
   "headers": [
@@ -28,3 +34,4 @@
     }
   ]
 }
+
