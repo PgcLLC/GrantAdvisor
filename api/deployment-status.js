@@ -8,6 +8,10 @@ const origin='https://eslnhqlukedkrxcajowo.supabase.co';
 const version='20261228000200';
 const workspaceVersion='20261228000300';
 const publicTopics=['','education','health','housing','environment','community development','arts','workforce','research'];
+const localTopics=[...publicTopics,'food security','youth and families'];
+const localStates=['',...'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' ')];
+const localTypes=['','Family foundation','Private philanthropy','Community foundation / donor funds'];
+const localVersion='20261228000600';
 const cookie='__Host-gl_staging_session';
 const closed={status:'unavailable',environment:'hosted-preview',database:'not-connected',code:'BACKEND_NOT_CONFIGURED',message:'The hosted frontend is available. Secure authentication and the database integration are not yet configured.'};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -158,7 +162,9 @@ export function createHandler({env=process.env,request=fetch}={}){
         const ready=workspace.ok&&workspace.data?.status==='ok'&&workspace.data?.version===workspaceVersion;
         let pipeline=false;
         if(ready&&runtimeKey){const p=await upstream('/rest/v1/rpc/gl_pipeline_status',{method:'POST',data:{p_mac:mac('grantlattice-health-v1')}});pipeline=p.ok&&p.data?.version===pipelineVersion&&p.data?.status==='ok';}
-        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only'});
+        let local={};
+        if(pipeline){try{const p=await upstream('/rest/v1/rpc/gl_local_funding_status',{method:'POST',data:{}});if(p.ok&&p.data?.status==='ok'&&p.data.version===localVersion&&Number.isInteger(p.data.catalog_count)&&p.data.catalog_count>0&&p.data.coverage_states===51)local={localFundingAccess:'catalog-v1',localFundingVersion:localVersion,localFundingCoverage:{records:p.data.catalog_count,jurisdictions:p.data.coverage_states}};}catch{ /* Optional catalog remains disabled until migrated. */ }}
+        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only',...local});
       }
       if(method==='POST'){
         const h=req.headers||{};
@@ -190,6 +196,22 @@ export function createHandler({env=process.env,request=fetch}={}){
       }
       if(path==='me'&&method==='GET')return send(200,await identity(readCookie(req)));
       if(pipelineRoutes.includes(path)&&method==='POST'){const token=readCookie(req),user=await identity(token),data=await jsonBody(req,path==='document-upload'?2800000:4096);return send(200,await handlePipeline(path,user,token,data));}
+      if(['local-funding-search','local-funding-save'].includes(path)&&method==='POST'){
+        const token=readCookie(req),user=await identity(token),data=await jsonBody(req);
+        if(!runtimeKey)throw failure(503,'PIPELINE_UNAVAILABLE','Staging catalog configuration is incomplete.');
+        if(path==='local-funding-save'){
+          member(user,data.tenant_id,['owner','manager']);
+          if(!uuid.test(data.opportunity_id||''))throw failure(400,'INVALID_REQUEST','Choose a catalog record.');
+          return send(200,await rpc('gl_save_local_grant',token,{p_tenant:data.tenant_id,p_opportunity:data.opportunity_id}));
+        }
+        if(!user.platform_role&&!user.memberships.length)throw failure(403,'ACCESS_DENIED','Create your authorized workspace first.');
+        const {state='',place='',topic='',type='',status='',tenant_id}=data;
+        if(!localStates.includes(state)||typeof place!=='string'||place.length>80||/[\u0000-\u001f\u007f]/.test(place)||!localTopics.includes(topic)||!localTypes.includes(type)||!['','actionable','upcoming','research'].includes(status))throw failure(400,'INVALID_REQUEST','Choose valid catalog filters.');
+        if(tenant_id!==undefined&&tenant_id!==null)member(user,tenant_id,['owner','manager','reviewer','viewer']);
+        const result=await rpc('gl_local_funding_search',token,{p_state:state,p_place:place.trim(),p_topic:topic,p_type:type,p_status:status});
+        if(tenant_id){const org=(await rpc('gl_workspace_snapshot',token,{p_tenant_id:tenant_id})).organization;return send(200,{...result,records:result.records.map(o=>({...o,match:match(org,o)}))});}
+        return send(200,result);
+      }
       if(['workspace','create-workspace','consulting-request','consulting-transition','funding-search'].includes(path)&&method==='POST'){
         const token=readCookie(req),user=await identity(token),data=await jsonBody(req);
         if(path==='workspace'){

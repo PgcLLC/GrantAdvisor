@@ -29,7 +29,7 @@ test('deployment guards target the correct project; access token stays on API do
     assert.equal(options.headers.Authorization,undefined);
     if(u.pathname==='/')return new Response('<title>GrantLattice</title>');
     if(u.pathname==='/styles.css')return new Response('body{}',{headers:{'content-type':'text/css'}});
-    if(u.pathname==='/api/v1/health')return Response.json({status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:'20261228000400',workspaceAccess:'workspace-v2'});
+    if(u.pathname==='/api/v1/health')return Response.json({status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:'20261228000400',workspaceAccess:'workspace-v2',localFundingAccess:'catalog-v1',localFundingCoverage:{jurisdictions:51,records:64}});
     if(u.pathname==='/api/v1/me')return Response.json({code:'UNAUTHENTICATED'},{status:401});
     throw Error('Unexpected request');
   };
