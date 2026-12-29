@@ -2,7 +2,8 @@ name: GrantLattice nightly IRS philanthropy discovery (staging only)
 on:
   schedule:
     - cron: '23 7 * * *'
-  # Explicitly opted-in staging import; ordinary pushes never run the importer.
+  # Explicitly opted-in staging operations; ordinary pushes never run the importer.
+  # Nationwide reference activation follows the approved staging migration.
   push:
     branches: [main]
     paths: ['.github/workflows/irs-philanthropy-discovery.yml']
