@@ -6,6 +6,7 @@
   "rewrites": [
     { "source": "/api/v1/health", "destination": "/api/deployment-status?gl_route=health" },
     { "source": "/api/v1/login", "destination": "/api/deployment-status?gl_route=login" },
+    { "source": "/api/v1/activate", "destination": "/api/deployment-status?gl_route=activate" },
     { "source": "/api/v1/me", "destination": "/api/deployment-status?gl_route=me" },
     { "source": "/api/v1/logout", "destination": "/api/deployment-status?gl_route=logout" },
     { "source": "/api/v1/:path*", "destination": "/api/deployment-status" }

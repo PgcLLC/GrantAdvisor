@@ -65,6 +65,19 @@ export function createHandler({env=process.env,request=fetch}={}){
         res.setHeader('Set-Cookie',`${cookie}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${Math.min(Math.floor(expiry),3600)}`);
         return send(200,user);
       }
+      if(path==='activate'&&method==='POST'){
+        const data=await jsonBody(req),token=data.access_token,password=data.password;
+        if(!jwt(token)||typeof password!=='string'||password.length<12||Buffer.byteLength(password,'utf8')>72)throw failure(400,'INVALID_REQUEST','Use a valid invitation and a password of at least 12 characters and at most 72 UTF-8 bytes.');
+        // Verify the signed, confirmed identity and its staging role before changing
+        // that identity's own password. Never accept a caller-supplied user ID.
+        await identity(token);
+        const updated=await upstream('/auth/v1/user',{method:'PUT',token,data:{password}});
+        if(!updated.ok){if(updated.status===429)throw failure(429,'RATE_LIMIT','Too many attempts. Try again later.');if(updated.status===401||updated.status===403)throw failure(401,'INVITATION_EXPIRED','This session is no longer valid. Request a new invitation.');if(updated.status<500)throw failure(400,'PASSWORD_REJECTED','The password was not accepted. Choose a different password, or request a fresh invitation.');throw failure(503,'AUTH_UNAVAILABLE','Authentication is temporarily unavailable.');}
+        clearCookie(res);
+        // Return to password sign-in; never persist the invitation's access or refresh tokens.
+        try{await upstream('/auth/v1/logout?scope=local',{method:'POST',token});}catch{/* The short-lived access token expires normally. */}
+        return send(200,{ok:true});
+      }
       if(path==='me'&&method==='GET')return send(200,await identity(readCookie(req)));
       if(path==='logout'&&method==='POST'){
         const token=readCookie(req);clearCookie(res);

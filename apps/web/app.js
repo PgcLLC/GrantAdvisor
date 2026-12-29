@@ -74,17 +74,43 @@ function connectionView(message){
   app.innerHTML=`<div class="login"><section class="login-left">${brand()}<div><div class="eyebrow">Funding intelligence</div><h1>From opportunity to impact.</h1><p>Discover funding, prepare stronger applications, and keep every commitment connected to the evidence.</p></div><div class="mini">GrantLattice · Hosted preview</div></section><section class="login-right"><div class="login-box"><h2>GrantLattice is loading your workspace</h2><p>The website is online. Workspace access is unavailable until the application server is ready.</p><div class="status-line"><span>Website</span>${tag('Online','green')}</div><div class="status-line"><span>Application server</span>${tag('Unavailable','amber')}</div><div class="status-line"><span>Client data access</span>${tag('Disabled','neutral')}</div><p class="muted" role="status">${esc(message)}</p><button class="btn primary" id="retry-connection">Check connection again</button><small>No sign-in or document upload is available while this connection is offline.</small></div></section></div>`;
   document.querySelector('#retry-connection').addEventListener('click',start,{once:true});
 }
+// Supabase's standard invite/recovery redirect carries credentials in the URL fragment.
+// Capture only the access token in memory, then immediately remove the entire fragment.
+let pendingActivation=null,activationError='';
+if(location.hash){
+  const params=new URLSearchParams(location.hash.slice(1));
+  if(params.has('access_token')||params.has('refresh_token')||params.has('error_code')){
+    const token=params.get('access_token'),type=params.get('type');
+    if(['invite','recovery'].includes(type)&&token&&token.length<=3500&&/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token))pendingActivation=token;
+    else activationError='This invitation or password reset link is invalid or expired. Request a fresh link.';
+    history.replaceState(null,'',location.pathname+location.search);
+  }
+}
 async function start(){
   try{
     const health=await api('/api/v1/health');
     if(health.status!=='ok')throw new Error('The application server is not ready.');
     if(health.environment==='staging-identity'){
+      if(pendingActivation){hostedActivationView();return;}
+      if(activationError){hostedIdentityView(null,activationError);return;}
       try{const user=await api('/api/v1/me');hostedIdentityView(user);}catch(e){if([401,403].includes(e.status))hostedIdentityView(null,e.status===403?e.message:'');else throw e;}
       return;
     }
     if(health.environment!=='local-demo')throw new Error('Hosted authentication is not configured yet.');
     try{state.user=await api('/api/v1/me');await enter();}catch(e){if(e.status===401)loginView();else throw e;}
   }catch(e){connectionView(e.message);}
+}
+function hostedActivationView(){
+  state.user=null;
+  app.innerHTML=`<div class="login"><section class="login-left">${brand()}<div><div class="eyebrow">Funding intelligence</div><h1>From opportunity to impact.</h1><p>Discover funding, prepare stronger applications, and keep every commitment connected to the evidence.</p></div><div class="mini">GrantLattice — Staging identity pilot</div></section><section class="login-right"><div class="login-box"><div class="eyebrow">Secure staging workspace</div><h2>Choose your password</h2><p>Complete your invitation or password reset. Use at least 12 characters and a unique password.</p><form id="hosted-activation" class="login-form"><div class="form-group"><label for="activation-password">New password</label><input class="input" id="activation-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="72"></div><div class="form-group"><label for="activation-confirm">Confirm password</label><input class="input" id="activation-confirm" name="confirm" type="password" autocomplete="new-password" required minlength="12" maxlength="72"></div><button class="btn primary" type="submit">Set password</button><p id="activation-error" class="error" role="alert"></p></form><button class="btn" id="activation-cancel">Back to sign in</button></div></section></div>`;
+  document.querySelector('#activation-cancel').addEventListener('click',()=>{pendingActivation=null;hostedIdentityView(null);});
+  document.querySelector('#hosted-activation').addEventListener('submit',async e=>{
+    e.preventDefault();const form=e.currentTarget,values=new FormData(form),button=form.querySelector('button'),error=document.querySelector('#activation-error'),password=values.get('password');
+    if(password!==values.get('confirm')){error.textContent='Passwords do not match.';return;}
+    button.disabled=true;error.textContent='';document.querySelector('#activation-cancel').disabled=true;
+    try{await api('/api/v1/activate','POST',{access_token:pendingActivation,password});pendingActivation=null;form.reset();hostedIdentityView(null);notify('Password set. Sign in with your email and new password.');}
+    catch(err){form.reset();error.textContent=err.message;button.disabled=false;document.querySelector('#activation-cancel').disabled=false;if([401,403].includes(err.status)){pendingActivation=null;hostedIdentityView(null,err.message);}}
+  });
 }
 function hostedIdentityView(user,message=''){
   state.user=null;
