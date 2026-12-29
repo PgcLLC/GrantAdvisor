@@ -22,3 +22,5 @@
 .document-preview { margin-top: 20px; border: 1px solid #d8e4e2; border-radius: 8px; padding: 16px; }
 .document-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; background: #f4f7f7; padding: 12px; border-radius: 6px; }
 .local-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;align-items:end;margin:16px 0}.local-filters label{display:grid;gap:6px;font-size:13px;font-weight:600}.local-filters input,.local-filters select{min-width:0;width:100%}.local-filters .btn{min-height:42px}.local-filters+ .muted{margin:12px 0}
+
+.geo-picker{min-width:0;display:grid;gap:8px}.geo-picker [hidden],[data-geo-results][hidden]{display:none!important}.geo-scope{grid-column:1/-1;margin:0;color:var(--muted);font-size:13px;line-height:1.45}.geo-picker select{max-width:100%}

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const web = resolve(root, 'apps/web');
 const output = resolve(root, 'dist');
-const files = ['index.html', 'styles.css', 'app.js', 'phase1.js', 'phase1-actions.js', 'phase2.js', 'phase2-actions.js', 'phase3.js', 'phase3-actions.js', 'phase4.js', 'phase4-actions.js'];
+const files = ['index.html', 'styles.css', 'app.js', 'geography.js', 'geo-directory.json', 'phase1.js', 'phase1-actions.js', 'phase2.js', 'phase2-actions.js', 'phase3.js', 'phase3-actions.js', 'phase4.js', 'phase4-actions.js'];
 
 // Never copy the repository, database, key material or uploaded documents.
 await mkdir(output, { recursive: true });

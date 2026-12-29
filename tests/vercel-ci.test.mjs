@@ -6,7 +6,7 @@ const sha='a'.repeat(40), projectId='prj_Test123';
 const config={sha,projectId,files};
 test('only explicitly reviewed frontend and status function files are deployed',()=>{
   assert.deepEqual(files.map(f=>f.file),deployPaths);
-  assert.equal(files.length,15);
+  assert.equal(files.length,17);
   assert.equal(files.some(f=>/\.env|sqlite|\.key|supabase|data\//.test(f.file)),false);
 });
 test('staging and main are mapped to distinct Vercel targets',()=>{

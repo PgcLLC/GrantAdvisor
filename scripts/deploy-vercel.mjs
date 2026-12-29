@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 // Explicitly exclude local SQLite, uploads, keys, env files, draft schemas and docs.
 export const deployPaths = Object.freeze([
   'package.json','vercel.json','scripts/build-vercel.mjs','api/deployment-status.js',
-  'apps/web/index.html','apps/web/styles.css','apps/web/app.js',
+  'apps/web/index.html','apps/web/styles.css','apps/web/app.js','apps/web/geography.js','apps/web/geo-directory.json',
   'apps/web/phase1.js','apps/web/phase1-actions.js','apps/web/phase2.js','apps/web/phase2-actions.js',
   'apps/web/phase3.js','apps/web/phase3-actions.js','apps/web/phase4.js','apps/web/phase4-actions.js'
 ]);

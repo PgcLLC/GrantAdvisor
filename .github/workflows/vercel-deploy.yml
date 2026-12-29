@@ -22,12 +22,19 @@ jobs:
         with:
           node-version: '22'
       - run: npm run check
-      - run: npm test
-      - name: Verify county reference parser and official nationwide coverage
+      - name: Verify county reference parser and generate state-scoped public geography
         if: github.ref == 'refs/heads/staging'
         run: |
           python3 -m unittest discover -s tests -p 'test_irs*.py'
-          python3 -m scripts.irs_counties --verify-only
+          python3 -m scripts.export_geo_directory
+      - run: npm test
+      - name: Test location filter behavior in a synthetic signed-in browser
+        if: github.ref == 'refs/heads/staging'
+        env:
+          GL_BROWSER_DEPS: ${{ runner.temp }}/grantlattice-browser
+        run: |
+          npm install --prefix "$GL_BROWSER_DEPS" --no-save --no-package-lock playwright@1.51.1
+          node tests/geography-browser.mjs
       - run: npm run build:vercel
       - name: Deploy only reviewed application assets to Vercel
         env:
