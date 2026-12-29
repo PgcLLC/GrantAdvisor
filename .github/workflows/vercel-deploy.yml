@@ -23,6 +23,11 @@ jobs:
           node-version: '22'
       - run: npm run check
       - run: npm test
+      - name: Verify county reference parser and official nationwide coverage
+        if: github.ref == 'refs/heads/staging'
+        run: |
+          python3 -m unittest discover -s tests -p 'test_irs*.py'
+          python3 -m scripts.irs_counties --verify-only
       - run: npm run build:vercel
       - name: Deploy only reviewed application assets to Vercel
         env:
