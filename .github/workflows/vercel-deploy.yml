@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    if: github.repository == 'PgcLLC/GrantAdvisor' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || vars.VERCEL_AUTO_DEPLOY == 'true')
+    if: github.repository == 'PgcLLC/GrantAdvisor' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || vars.VERCEL_AUTO_DEPLOY == 'true' || (github.ref == 'refs/heads/staging' && github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-staging]')))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
