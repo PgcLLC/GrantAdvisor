@@ -2,6 +2,10 @@ name: GrantLattice nightly IRS philanthropy discovery (staging only)
 on:
   schedule:
     - cron: '23 7 * * *'
+  # Explicitly opted-in staging import; ordinary pushes never run the importer.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/irs-philanthropy-discovery.yml']
   workflow_dispatch:
     inputs:
       max_filings:
@@ -19,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   ingest:
-    if: github.repository == 'PgcLLC/GrantAdvisor' && github.ref == 'refs/heads/main'
+    if: github.repository == 'PgcLLC/GrantAdvisor' && github.ref == 'refs/heads/main' && (github.event_name != 'push' || contains(github.event.head_commit.message, '[import-irs-staging]'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: philanthropy-staging
