@@ -1288,7 +1288,7 @@ BEGIN
 END $$;
 
 -- Preserve the original daily deadline and legacy watch scheduler; add government deadline matches to it.
-CREATE OR REPLACE FUNCTION grantlattice.irs_generate_alerts() RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
+CREATE OR REPLACE FUNCTION grantlattice.irs_generate_alerts() RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE n integer;d integer;l_count integer;
 BEGIN
  INSERT INTO grantlattice.irs_alerts(tenant_id,filing_id,match_count,match_amount)
@@ -1309,7 +1309,7 @@ BEGIN
  GET DIAGNOSTICS l_count=ROW_COUNT;
  UPDATE grantlattice.irs_alert_run SET last_run=now(),history_alerts=n,deadline_alerts=d,local_alerts=l_count WHERE id;
  RETURN jsonb_build_object('historical_alerts',n,'deadline_alerts',d,'local_alerts',l_count);
-END $;
+END $$;
 REVOKE ALL ON FUNCTION grantlattice.irs_generate_alerts() FROM PUBLIC,anon,authenticated,service_role;
 REVOKE ALL ON FUNCTION public.gl_funding_intelligence_status(),public.gl_multi_catalog_search(jsonb,text,numeric,text,integer,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.gl_funding_intelligence_status() TO anon,authenticated;
