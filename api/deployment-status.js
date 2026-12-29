@@ -2,6 +2,8 @@
 // No service-role key, demo DB, user-supplied upstream URL, refresh token, or table CRUD.
 const origin='https://eslnhqlukedkrxcajowo.supabase.co';
 const version='20261228000200';
+const workspaceVersion='20261228000300';
+const publicTopics=['','education','health','housing','environment','community development','arts','workforce','research'];
 const cookie='__Host-gl_staging_session';
 const closed={status:'unavailable',environment:'hosted-preview',database:'not-connected',code:'BACKEND_NOT_CONFIGURED',message:'The hosted frontend is available. Secure authentication and the database integration are not yet configured.'};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,8 +38,26 @@ export function createHandler({env=process.env,request=fetch}={}){
     if(!profile.ok)throw failure(503,'AUTH_UNAVAILABLE','Workspace authorization is unavailable.');
     const p=profile.data;
     if(!p||p.auth_user_id!==auth.data.id||!uuid.test(p.id||'')||typeof p.name!=='string'||!Array.isArray(p.memberships)||!p.memberships.every(m=>uuid.test(m.id||'')&&typeof m.name==='string'&&['owner','manager','reviewer','viewer'].includes(m.role))||![null,'consultant','operator'].includes(p.platform_role))throw failure(403,'ACCESS_DENIED','This account has not been provisioned for staging.');
-    if(!p.platform_role&&!p.memberships.length)throw failure(403,'ACCESS_DENIED','No staging workspace is assigned.');
-    return {id:p.id,name:p.name,platform_role:p.platform_role,memberships:p.memberships.map(({id,name,role})=>({id,name,role}))};
+    if(!p.platform_role&&!p.memberships.length&&p.onboarding_allowed!==true)throw failure(403,'ACCESS_DENIED','No staging workspace is assigned.');
+    return {id:p.id,name:p.name,platform_role:p.platform_role,memberships:p.memberships.map(({id,name,role})=>({id,name,role})),...(p.onboarding_allowed===true?{onboarding_allowed:true}:{})};
+  }
+  async function rpc(name,token,data){
+    const result=await upstream('/rest/v1/rpc/'+name,{method:'POST',token,data});
+    if(!result.ok){if(result.status===401)throw failure(401,'UNAUTHENTICATED','Sign in again.');if(result.status===403)throw failure(403,'ACCESS_DENIED','This operation is not authorized.');if(result.status===409)throw failure(409,'CONFLICT','The record already exists or changed. Reload and try again.');if(result.status===400)throw failure(400,'INVALID_REQUEST','Check your inputs and the current workflow state.');throw failure(503,'WORKFLOW_UNAVAILABLE','The workspace service is temporarily unavailable.');}
+    return result.data;
+  }
+  async function searchFunding(topic){
+    // Only approved generic public topics leave GrantLattice. Never forward cookies, keys or organization data.
+    const response=await request('https://api.grants.gov/v1/api/search2',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({rows:12,keyword:topic,oppStatuses:'posted|forecasted',startRecordNum:0})});
+    if(!response.ok||Number(response.headers.get('content-length'))>2_000_000||!response.body)throw failure(503,'SOURCE_UNAVAILABLE','Grants.gov is temporarily unavailable.');
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2_000_000)throw failure(503,'SOURCE_UNAVAILABLE','The source response was too large.');chunks.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}
+    const raw=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if(Number(raw.errorcode)!==0||!Array.isArray(raw.data?.oppHits))throw failure(503,'SOURCE_UNAVAILABLE','Grants.gov did not return a valid result.');
+    const clean=v=>String(v??'').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,600);
+    const date=v=>{const s=clean(v);const m=s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);const d=m?`${m[3]}-${m[1]}-${m[2]}`:/^\d{4}-\d{2}-\d{2}$/.test(s)?s:null;return d&&Number.isFinite(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d?d:null;};
+    const records=raw.data.oppHits.slice(0,12).filter(o=>/^\d{1,15}$/.test(String(o.id))&&clean(o.title)&&['posted','forecasted'].includes(String(o.oppStatus).toLowerCase())).map(o=>({id:String(o.id),title:clean(o.title),funder:clean(o.agencyName||o.agencyCode)||'Agency not stated',number:clean(o.number),deadline:date(o.closeDate),status:String(o.oppStatus).toLowerCase(),source_url:'https://www.grants.gov/search-results-detail/'+o.id}));
+    return {source:'Grants.gov',retrieved_at:new Date().toISOString(),total:Number.isSafeInteger(raw.data.hitCount)?raw.data.hitCount:null,records};
   }
   return async function handler(req,res){
     res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
@@ -48,7 +68,9 @@ export function createHandler({env=process.env,request=fetch}={}){
       if(path==='health'&&method==='GET'){
         const health=await upstream('/rest/v1/rpc/gl_foundation_status',{method:'POST',data:{}});
         if(!health.ok||health.data?.status!=='ok'||health.data?.version!==version)throw failure(503,'DATABASE_UNAVAILABLE','Staging database verification failed.');
-        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:version,auth:'invitation-only',workspaceAccess:'identity-only'});
+        const workspace=await upstream('/rest/v1/rpc/gl_workspace_status',{method:'POST',data:{}});
+        const ready=workspace.ok&&workspace.data?.status==='ok'&&workspace.data?.version===workspaceVersion;
+        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:ready?'workspace-v1':'identity-only'});
       }
       if(method==='POST'){
         const h=req.headers||{};
@@ -79,6 +101,35 @@ export function createHandler({env=process.env,request=fetch}={}){
         return send(200,{ok:true});
       }
       if(path==='me'&&method==='GET')return send(200,await identity(readCookie(req)));
+      if(['workspace','create-workspace','consulting-request','consulting-transition','funding-search'].includes(path)&&method==='POST'){
+        const token=readCookie(req),user=await identity(token),data=await jsonBody(req);
+        if(path==='workspace'){
+          const tenant=data.tenant_id??null;if(tenant!==null&&!uuid.test(tenant))throw failure(400,'INVALID_REQUEST','Invalid workspace.');
+          if(tenant!==null&&(user.platform_role||!user.memberships.some(m=>m.id===tenant)))throw failure(403,'ACCESS_DENIED','This workspace is not assigned.');
+          return send(200,await rpc('gl_workspace_snapshot',token,{p_tenant_id:tenant}));
+        }
+        if(path==='create-workspace'){
+          if(user.platform_role||user.onboarding_allowed!==true||user.memberships.length)throw failure(403,'ACCESS_DENIED','Onboarding is not authorized.');
+          const {name,legal_type,geography,mission}=data;
+          if(![name,legal_type,geography,mission].every(v=>typeof v==='string')||name.length>120||geography.length>120||mission.length>500)throw failure(400,'INVALID_REQUEST','Invalid organization profile.');
+          return send(200,await rpc('gl_create_workspace',token,{p_name:name,p_legal_type:legal_type,p_geography:geography,p_mission:mission}));
+        }
+        if(path==='consulting-request'){
+          const {tenant_id,consultant_id,service,consent}=data;
+          if(!uuid.test(tenant_id||'')||!uuid.test(consultant_id||'')||!['Funding strategy','Proposal review','Governance assessment','Post-award support'].includes(service)||consent!==true)throw failure(400,'INVALID_REQUEST','Choose a service and explicitly confirm limited sharing.');
+          if(user.platform_role||!user.memberships.some(m=>m.id===tenant_id&&['owner','manager'].includes(m.role)))throw failure(403,'ACCESS_DENIED','This operation is not authorized.');
+          return send(200,await rpc('gl_request_consulting',token,{p_tenant_id:tenant_id,p_consultant_id:consultant_id,p_service:service,p_consent:true}));
+        }
+        if(path==='consulting-transition'){
+          const {case_id,revision,status}=data;
+          if(!uuid.test(case_id||'')||!Number.isSafeInteger(revision)||revision<1||!['Triaged','Qualified','Declined','Cancelled'].includes(status))throw failure(400,'INVALID_REQUEST','Invalid request transition.');
+          if(user.platform_role==='operator'||(user.platform_role==='consultant'?status==='Cancelled':status!=='Cancelled'))throw failure(403,'ACCESS_DENIED','This transition is not authorized.');
+          return send(200,await rpc('gl_transition_consulting',token,{p_case_id:case_id,p_revision:revision,p_status:status}));
+        }
+        if(!publicTopics.includes(data.topic)||data.confirm_public!==true)throw failure(400,'INVALID_REQUEST','Choose an approved public topic.');
+        if(!user.platform_role&&!user.memberships.length)throw failure(403,'ACCESS_DENIED','Create your authorized workspace first.');
+        return send(200,await searchFunding(data.topic));
+      }
       if(path==='logout'&&method==='POST'){
         const token=readCookie(req);clearCookie(res);
         if(token){try{await upstream('/auth/v1/logout?scope=local',{method:'POST',token});}catch{/* Local cookie is always cleared. Access token expires normally. */}}

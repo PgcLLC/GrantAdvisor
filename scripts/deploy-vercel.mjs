@@ -83,7 +83,7 @@ export async function deploy({env=process.env,request=fetch,pause=sleep,files}={
   if(branch==='main'){
     if(health.status!==503||status.code!=='BACKEND_NOT_CONFIGURED')throw Error('Expected fail-closed production backend status.');
   }else{
-    if(health.status!==200||status.environment!=='staging-identity'||status.database!=='supabase'||status.schemaVersion!=='20261228000200')throw Error('Staging database connection verification failed.');
+    if(health.status!==200||status.environment!=='staging-identity'||status.database!=='supabase'||status.schemaVersion!=='20261228000300'||status.workspaceAccess!=='workspace-v1')throw Error('Staging database and workspace verification failed.');
     const me=await get('/api/v1/me');if(me.status!==401)throw Error('Staging anonymous identity access was not denied.');
   }
   return {id:created.id,url,uniqueUrl,verified:true};

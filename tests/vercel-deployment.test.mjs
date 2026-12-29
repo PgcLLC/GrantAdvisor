@@ -10,7 +10,7 @@ test('Vercel builds the isolated frontend and routes API requests to a fail-clos
   assert.equal(config.buildCommand,'npm run build:vercel');
   assert.equal(pkg.scripts['build:vercel'],'node scripts/build-vercel.mjs');
   assert.deepEqual(config.rewrites.slice(-1),[{source:'/api/v1/:path*',destination:'/api/deployment-status'}]);
-  for(const route of ['health','login','activate','me','logout'])assert.ok(config.rewrites.some(r=>r.source===`/api/v1/${route}`&&r.destination===`/api/deployment-status?gl_route=${route}`));
+  for(const route of ['health','login','activate','me','logout','workspace','create-workspace','consulting-request','consulting-transition','funding-search'])assert.ok(config.rewrites.some(r=>r.source===`/api/v1/${route}`&&r.destination===`/api/deployment-status?gl_route=${route}`));
   const html=readFileSync(new URL('../apps/web/index.html',import.meta.url),'utf8');
   assert.match(html,/src="\/app\.js"/);
   assert.match(html,/href="\/styles\.css"/);

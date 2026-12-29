@@ -9,6 +9,11 @@
     { "source": "/api/v1/activate", "destination": "/api/deployment-status?gl_route=activate" },
     { "source": "/api/v1/me", "destination": "/api/deployment-status?gl_route=me" },
     { "source": "/api/v1/logout", "destination": "/api/deployment-status?gl_route=logout" },
+    { "source": "/api/v1/workspace", "destination": "/api/deployment-status?gl_route=workspace" },
+    { "source": "/api/v1/create-workspace", "destination": "/api/deployment-status?gl_route=create-workspace" },
+    { "source": "/api/v1/consulting-request", "destination": "/api/deployment-status?gl_route=consulting-request" },
+    { "source": "/api/v1/consulting-transition", "destination": "/api/deployment-status?gl_route=consulting-transition" },
+    { "source": "/api/v1/funding-search", "destination": "/api/deployment-status?gl_route=funding-search" },
     { "source": "/api/v1/:path*", "destination": "/api/deployment-status" }
   ],
   "headers": [
