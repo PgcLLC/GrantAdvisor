@@ -4,40 +4,136 @@
   "buildCommand": "npm run build:vercel",
   "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/api/v1/health", "destination": "/api/deployment-status?gl_route=health" },
-    { "source": "/api/v1/login", "destination": "/api/deployment-status?gl_route=login" },
-    { "source": "/api/v1/activate", "destination": "/api/deployment-status?gl_route=activate" },
-    { "source": "/api/v1/me", "destination": "/api/deployment-status?gl_route=me" },
-    { "source": "/api/v1/logout", "destination": "/api/deployment-status?gl_route=logout" },
-    { "source": "/api/v1/workspace", "destination": "/api/deployment-status?gl_route=workspace" },
-    { "source": "/api/v1/create-workspace", "destination": "/api/deployment-status?gl_route=create-workspace" },
-    { "source": "/api/v1/consulting-request", "destination": "/api/deployment-status?gl_route=consulting-request" },
-    { "source": "/api/v1/consulting-transition", "destination": "/api/deployment-status?gl_route=consulting-transition" },
-    { "source": "/api/v1/funding-search", "destination": "/api/deployment-status?gl_route=funding-search" },
-    { "source": "/api/v1/local-funding-search", "destination": "/api/deployment-status?gl_route=local-funding-search" },
-    { "source": "/api/v1/local-funding-save", "destination": "/api/deployment-status?gl_route=local-funding-save" },
-    { "source": "/api/v1/irs-counties", "destination": "/api/deployment-status?gl_route=irs-counties" },
-    { "source": "/api/v1/irs-search", "destination": "/api/deployment-status?gl_route=irs-search" },
-    { "source": "/api/v1/irs-alerts", "destination": "/api/deployment-status?gl_route=irs-alerts" },
-    { "source": "/api/v1/irs-watch", "destination": "/api/deployment-status?gl_route=irs-watch" },
-    { "source": "/api/v1/pipeline", "destination": "/api/deployment-status?gl_route=pipeline" },
-    { "source": "/api/v1/grant-save", "destination": "/api/deployment-status?gl_route=grant-save" },
-    { "source": "/api/v1/grant-refresh", "destination": "/api/deployment-status?gl_route=grant-refresh" },
-    { "source": "/api/v1/grant-transition", "destination": "/api/deployment-status?gl_route=grant-transition" },
-    { "source": "/api/v1/document-upload", "destination": "/api/deployment-status?gl_route=document-upload" },
-    { "source": "/api/v1/document-preview", "destination": "/api/deployment-status?gl_route=document-preview" },
-    { "source": "/api/v1/:path*", "destination": "/api/deployment-status" }
+    {
+      "source": "/api/v1/health",
+      "destination": "/api/deployment-status?gl_route=health"
+    },
+    {
+      "source": "/api/v1/login",
+      "destination": "/api/deployment-status?gl_route=login"
+    },
+    {
+      "source": "/api/v1/activate",
+      "destination": "/api/deployment-status?gl_route=activate"
+    },
+    {
+      "source": "/api/v1/me",
+      "destination": "/api/deployment-status?gl_route=me"
+    },
+    {
+      "source": "/api/v1/logout",
+      "destination": "/api/deployment-status?gl_route=logout"
+    },
+    {
+      "source": "/api/v1/workspace",
+      "destination": "/api/deployment-status?gl_route=workspace"
+    },
+    {
+      "source": "/api/v1/create-workspace",
+      "destination": "/api/deployment-status?gl_route=create-workspace"
+    },
+    {
+      "source": "/api/v1/consulting-request",
+      "destination": "/api/deployment-status?gl_route=consulting-request"
+    },
+    {
+      "source": "/api/v1/consulting-transition",
+      "destination": "/api/deployment-status?gl_route=consulting-transition"
+    },
+    {
+      "source": "/api/v1/funding-search",
+      "destination": "/api/deployment-status?gl_route=funding-search"
+    },
+    {
+      "source": "/api/v1/local-funding-search",
+      "destination": "/api/deployment-status?gl_route=local-funding-search"
+    },
+    {
+      "source": "/api/v1/local-funding-save",
+      "destination": "/api/deployment-status?gl_route=local-funding-save"
+    },
+    {
+      "source": "/api/v1/irs-counties",
+      "destination": "/api/deployment-status?gl_route=irs-counties"
+    },
+    {
+      "source": "/api/v1/irs-search",
+      "destination": "/api/deployment-status?gl_route=irs-search"
+    },
+    {
+      "source": "/api/v1/irs-alerts",
+      "destination": "/api/deployment-status?gl_route=irs-alerts"
+    },
+    {
+      "source": "/api/v1/irs-watch",
+      "destination": "/api/deployment-status?gl_route=irs-watch"
+    },
+    {
+      "source": "/api/v1/pipeline",
+      "destination": "/api/deployment-status?gl_route=pipeline"
+    },
+    {
+      "source": "/api/v1/grant-save",
+      "destination": "/api/deployment-status?gl_route=grant-save"
+    },
+    {
+      "source": "/api/v1/grant-refresh",
+      "destination": "/api/deployment-status?gl_route=grant-refresh"
+    },
+    {
+      "source": "/api/v1/grant-transition",
+      "destination": "/api/deployment-status?gl_route=grant-transition"
+    },
+    {
+      "source": "/api/v1/document-upload",
+      "destination": "/api/deployment-status?gl_route=document-upload"
+    },
+    {
+      "source": "/api/v1/document-preview",
+      "destination": "/api/deployment-status?gl_route=document-preview"
+    },
+    {
+      "source": "/api/v1/multi-funding-search",
+      "destination": "/api/deployment-status?gl_route=multi-funding-search"
+    },
+    {
+      "source": "/api/v1/multi-watch-list",
+      "destination": "/api/deployment-status?gl_route=multi-watch-list"
+    },
+    {
+      "source": "/api/v1/multi-watch-save",
+      "destination": "/api/deployment-status?gl_route=multi-watch-save"
+    },
+    {
+      "source": "/api/v1/multi-watch-delete",
+      "destination": "/api/deployment-status?gl_route=multi-watch-delete"
+    },
+    {
+      "source": "/api/v1/:path*",
+      "destination": "/api/deployment-status"
+    }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "Referrer-Policy", "value": "no-referrer" },
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        }
       ]
     }
   ]
 }
-

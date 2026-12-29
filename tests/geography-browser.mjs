@@ -11,21 +11,24 @@ page.on('pageerror',e=>failures.push(e.message));
 const tenant='12345678-1234-1234-1234-123456789014';
 const status={filings:100,awards:1260,states:44};
 let watch={state:'FL',city:'Miami',topic:'education',min_amount:0,enabled:true,revision:1};
+let multiProfiles=[];const multiProfileId='12345678-1234-1234-1234-123456789015';
 const assets=new Set(['index.html','styles.css','app.js','phase1.js','phase1-actions.js','phase2.js','phase2-actions.js','phase3.js','phase3-actions.js','phase4.js','phase4-actions.js','geography.js','geo-directory.json']);
 await page.route('http://grantlattice.test/**',async route=>{
  const path=new URL(route.request().url()).pathname;
  if(path.startsWith('/api/v1/')){
   const name=path.slice('/api/v1/'.length),body=route.request().postDataJSON()||{};calls.push({name,body});
   const api={
-   health:{status:'ok',environment:'staging-identity',workspaceAccess:'workspace-v2',localFundingAccess:'catalog-v1',philanthropyAccess:'irs-v1',philanthropyCoverage:status,countyMatchingAccess:'census-2020-v1',countyMatchingCoverage:{vintage:'2020 Census',counties:3143}},
+   health:{status:'ok',environment:'staging-identity',workspaceAccess:'workspace-v2',localFundingAccess:'catalog-v1',philanthropyAccess:'irs-v1',philanthropyCoverage:status,countyMatchingAccess:'census-2020-v1',countyMatchingCoverage:{vintage:'2020 Census',counties:3143},multiFundingAccess:'portfolios-v1',multiFundingCountyReady:true},
    me:{id:'fixture-user',name:'Test owner',platform_role:null,memberships:[{id:tenant,name:'Test nonprofit',role:'owner'}]},
    workspace:{kind:'customer',role:'owner',organization:{name:'Test nonprofit',legal_type:'Nonprofit',geography:'US',currency:'USD',mission:'Education'},grants:[],cases:[],consultants:[]},
    pipeline:{grants:[],documents:[],alerts:[]},
    'local-funding-search':{records:[],catalog_count:64,coverage_states:51},
    'irs-search':{records:[],total:0,offset:0,status,county:body.county?{name:'Orange County',state:'CA'}:null},
    'irs-alerts':{watch,history:[],deadlines:[],last_run:'2026-12-29T12:57:13Z'},
-   'irs-watch':{saved:true}
+   'irs-watch':{saved:true},'multi-watch-list':{profiles:multiProfiles,inbox:{history:[],deadlines:[]}},'multi-funding-search':{total:0,offset:0,records:[]},'multi-watch-save':{id:multiProfileId,saved:true},'multi-watch-delete':{deleted:true}
   };
+  if(name==='multi-watch-save')multiProfiles=[{id:multiProfileId,name:body.name,scopes:body.locations,topic:body.topic,min_amount:body.min_amount,cadence:body.cadence,enabled:body.enabled,revision:1,last_checked:null}];
+  if(name==='multi-watch-delete')multiProfiles=[];
   if(name==='irs-watch')watch={...watch,state:body.state,city:body.city,revision:watch.revision+1};
   if(!(name in api)){failures.push('Unexpected API '+name);return route.fulfill({status:500,json:{message:'Unexpected fixture API'}});}
   return route.fulfill({json:api[name]});
@@ -78,6 +81,33 @@ try{
  await page.getByRole('button',{name:'Save funding watch'}).click();
  await page.waitForFunction(()=>document.querySelector('#hosted-irs-watch select[name=state]')?.value==='CA'&&document.querySelector('#hosted-irs-watch button')?.disabled===false);
  assert.equal(calls.filter(c=>c.name==='irs-watch').at(-1).body.city,'');
+ await page.getByRole('button',{name:'Multi-location funding',exact:true}).click();
+ const multi='#multi-form';
+ await page.locator(multi+' select[name=new_state]').selectOption('FL');
+ await page.locator(multi+' select[name=new_kind]').selectOption('city');
+ await page.locator(multi+' select[name=new_place]').selectOption('Miami');
+ await page.getByRole('button',{name:'Add location',exact:true}).click();
+ await page.locator(multi+' select[name=new_state]').selectOption('FL');
+ await page.locator(multi+' select[name=new_kind]').selectOption('county');
+ assert.ok(!(await options(multi+' select[name=new_place]')).includes('Los Angeles County'));
+ await page.locator(multi+' select[name=new_place]').selectOption('12086');
+ await page.getByRole('button',{name:'Add location',exact:true}).click();
+ await page.locator(multi+' select[name=new_state]').selectOption('CA');
+ await page.getByRole('button',{name:'Add location',exact:true}).click();
+ assert.equal(await page.locator('[data-multi-remove]').count(),3);
+ await page.getByRole('button',{name:'Search selected locations'}).click();
+ await page.getByText('0 distinct reviewed leads', {exact:false}).waitFor();
+ const scopes=[{state:'FL',kind:'city',value:'Miami'},{state:'FL',kind:'county',value:'12086'},{state:'CA',kind:'state',value:''}];
+ assert.deepEqual(calls.filter(c=>c.name==='multi-funding-search').at(-1).body.locations,scopes);
+ await page.locator(multi+' input[name=profile_name]').fill('East & West');
+ await page.locator(multi+' select[name=cadence]').selectOption('weekly');
+ await page.getByRole('button',{name:'Save portfolio',exact:true}).click();
+ await page.locator(multi+' select[name=profile] option[value="'+multiProfileId+'"]').waitFor({state:'attached'});
+ assert.equal(calls.filter(c=>c.name==='multi-watch-save').at(-1).body.cadence,'weekly');
+ await page.getByRole('button',{name:'New portfolio',exact:true}).click();
+ assert.equal(await page.locator('[data-multi-remove]').count(),0);
+ await page.locator(multi+' select[name=profile]').selectOption(multiProfileId);
+ assert.equal(await page.locator('[data-multi-remove]').count(),3);
  assert.deepEqual(failures,[]);
  console.log('PASS: browser state -> county/city cascades, stale results hidden, nationwide and alert scope.');
 }finally{await browser.close();}

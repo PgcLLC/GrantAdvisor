@@ -4,6 +4,7 @@ on:
     branches: [staging]
     paths:
       - 'supabase/migrations/20261228000800_irs_county_matching.sql'
+      - 'supabase/migrations/20261229000100_multi_location_funding.sql'
       - 'tests/irs_county_sql_*.sql'
       - '.github/workflows/irs-county-sql-check.yml'
   workflow_dispatch:
@@ -34,3 +35,6 @@ jobs:
           psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f tests/irs_county_sql_setup.sql
           psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f supabase/migrations/20261228000800_irs_county_matching.sql
           psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f tests/irs_county_sql_assert.sql
+          psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f tests/irs_county_sql_multi_setup.sql
+          psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f supabase/migrations/20261229000100_multi_location_funding.sql
+          psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f tests/irs_county_sql_multi_assert.sql

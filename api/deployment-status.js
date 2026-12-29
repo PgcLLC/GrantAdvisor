@@ -14,12 +14,25 @@ const localTypes=['','Family foundation','Private philanthropy','Community found
 const localVersion='20261228000600';
 const irsVersion='20261228000700';
 const irsCountyVersion='20261228000800';
+const multiFundingVersion='20261229000100';
 const irsTopics=[...localTopics,'general support','other / unspecified'];
 const cookie='__Host-gl_staging_session';
 const closed={status:'unavailable',environment:'hosted-preview',database:'not-connected',code:'BACKEND_NOT_CONFIGURED',message:'The hosted frontend is available. Secure authentication and the database integration are not yet configured.'};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const jwt=v=>typeof v==='string'&&v.length<=3500&&/^[\w-]+\.[\w-]+\.[\w-]+$/.test(v);
 const failure=(status,code,message)=>Object.assign(Error(message),{status,code});
+function multiLocations(rows){
+  if(!Array.isArray(rows)||rows.length<1||rows.length>12)throw failure(400,'INVALID_REQUEST','Choose 1 to 12 locations.');
+  const seen=new Set();
+  return rows.map(x=>{
+    if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==3||!localStates.includes(x.state)||!x.state||!['state','city','county'].includes(x.kind)||typeof x.value!=='string'||x.value.length>100||/[\u0000-\u001f\u007f]/.test(x.value))throw failure(400,'INVALID_REQUEST','Choose valid state, city or county locations.');
+    const value=x.value.trim();
+    if((x.kind==='state'&&value!=='')||(x.kind==='city'&&(!value||!/[\p{L}\p{N}]/u.test(value)))||(x.kind==='county'&&!/^\d{5}$/.test(value)))throw failure(400,'INVALID_REQUEST','Choose a valid city or county.');
+    const key=JSON.stringify([x.state,x.kind,value.toLowerCase()]);
+    if(seen.has(key))throw failure(400,'INVALID_REQUEST','Remove duplicate locations.');
+    seen.add(key);return {state:x.state,kind:x.kind,value};
+  });
+}
 function clearCookie(res){res.setHeader('Set-Cookie',`${cookie}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`);}
 function readCookie(req){const matches=(req.headers?.cookie||'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(cookie+'='));const v=matches.length===1?matches[0].slice(cookie.length+1):null;return jwt(v)?v:null;}
 function route(req){const u=new URL(req.url||'/','https://grantlattice.invalid');return u.pathname.startsWith('/api/v1/')?u.pathname.slice(8):u.pathname==='/api/deployment-status'?u.searchParams.get('gl_route'):null;}
@@ -171,7 +184,9 @@ export function createHandler({env=process.env,request=fetch}={}){
         if(local.localFundingAccess){try{const p=await upstream('/rest/v1/rpc/gl_irs_status',{method:'POST',data:{}});if(p.ok&&p.data?.version===irsVersion&&p.data.status==='ok')philanthropy={philanthropyAccess:'irs-v1',philanthropyVersion:irsVersion,philanthropyCoverage:{filings:p.data.filings,awards:p.data.awards,states:p.data.states,last_import:p.data.last_import,last_alert_run:p.data.last_alert_run}};}catch{ /* optional until migrated */ }}
         let counties={};
         if(philanthropy.philanthropyAccess){try{const p=await upstream('/rest/v1/rpc/gl_irs_county_status',{method:'POST',data:{}});if(p.ok&&p.data?.version===irsCountyVersion&&p.data.status==='ok'&&p.data.jurisdictions===51&&p.data.counties>=3000&&p.data.places>=30000)counties={countyMatchingAccess:'census-2020-v1',countyMatchingCoverage:{vintage:p.data.vintage,counties:p.data.counties,places:p.data.places,jurisdictions:p.data.jurisdictions}};}catch{ /* Existing city search remains available. */ }}
-        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only',...local,...philanthropy,...counties});
+        let multi={};
+        if(philanthropy.philanthropyAccess){try{const p=await upstream('/rest/v1/rpc/gl_multi_funding_status',{method:'POST',data:{}});if(p.ok&&p.data?.version===multiFundingVersion&&p.data.status==='ok')multi={multiFundingAccess:'portfolios-v1',multiFundingCountyReady:p.data.county_ready===true};}catch{/* New feature remains unavailable until migrated. */}}
+        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only',...local,...philanthropy,...counties,...multi});
       }
       if(method==='POST'){
         const h=req.headers||{};
@@ -203,6 +218,34 @@ export function createHandler({env=process.env,request=fetch}={}){
       }
       if(path==='me'&&method==='GET')return send(200,await identity(readCookie(req)));
       if(pipelineRoutes.includes(path)&&method==='POST'){const token=readCookie(req),user=await identity(token),data=await jsonBody(req,path==='document-upload'?2800000:4096);return send(200,await handlePipeline(path,user,token,data));}
+      if(['multi-funding-search','multi-watch-list','multi-watch-save','multi-watch-delete'].includes(path)&&method==='POST'){
+        const token=readCookie(req),user=await identity(token),data=await jsonBody(req);
+        if(!runtimeKey)throw failure(503,'PIPELINE_UNAVAILABLE','Staging funding configuration is incomplete.');
+        const tenant=data.tenant_id;
+        if(path==='multi-watch-list'){
+          member(user,tenant,['owner','manager','reviewer','viewer']);
+          return send(200,await rpc('gl_multi_watch_list',token,{p_tenant:tenant}));
+        }
+        if(path==='multi-watch-delete'){
+          member(user,tenant,['owner','manager']);
+          if(!uuid.test(data.id||'')||!Number.isSafeInteger(data.revision)||data.revision<1)throw failure(400,'INVALID_REQUEST','Choose an existing portfolio.');
+          return send(200,await rpc('gl_multi_watch_delete',token,{p_tenant:tenant,p_id:data.id,p_revision:data.revision}));
+        }
+        const {topic='',min_amount=0,offset=0,status='',source='local'}=data;
+        if(!irsTopics.includes(topic)||typeof min_amount!=='number'||!Number.isFinite(min_amount)||min_amount<0||min_amount>1e12||!Number.isSafeInteger(offset)||offset<0||offset>5000)throw failure(400,'INVALID_REQUEST','Choose valid funding filters.');
+        const scopes=multiLocations(data.locations);
+        if(path==='multi-watch-save'){
+          member(user,tenant,['owner','manager']);
+          if((data.id!=null&&!uuid.test(data.id))||typeof data.name!=='string'||!data.name.trim()||data.name.length>80||/[\u0000-\u001f\u007f]/.test(data.name)||!Number.isSafeInteger(data.revision)||data.revision<0||!['daily','weekly'].includes(data.cadence)||typeof data.enabled!=='boolean')throw failure(400,'INVALID_REQUEST','Choose valid portfolio settings.');
+          return send(200,await rpc('gl_multi_watch_save',token,{p_tenant:tenant,p_id:data.id??null,p_revision:data.revision,p_name:data.name.trim(),p_scopes:scopes,p_topic:topic,p_min:min_amount,p_cadence:data.cadence,p_enabled:data.enabled}));
+        }
+        if(!user.platform_role&&!user.memberships.length)throw failure(403,'ACCESS_DENIED','Create your authorized workspace first.');
+        if(tenant!=null)member(user,tenant,['owner','manager','reviewer','viewer']);
+        if(!['local','history'].includes(source)||!['','actionable','upcoming','research'].includes(status))throw failure(400,'INVALID_REQUEST','Choose a valid funding source.');
+        const args={p_scopes:scopes,p_topic:topic,p_min:min_amount,p_offset:offset};
+        const result=source==='local'?await rpc('gl_multi_local_search',token,{...args,p_status:status}):await rpc('gl_multi_history_search',token,args);
+        return send(200,result);
+      }
       if(['irs-search','irs-alerts','irs-watch','irs-counties'].includes(path)&&method==='POST'){
         const token=readCookie(req),user=await identity(token),data=await jsonBody(req);
         if(!runtimeKey)throw failure(503,'PIPELINE_UNAVAILABLE','Staging philanthropy configuration is incomplete.');
