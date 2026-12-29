@@ -1,0 +1,43 @@
+name: GrantLattice nightly IRS philanthropy discovery (staging only)
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+    inputs:
+      max_filings:
+        description: 'Maximum 990-PF filings to parse (1–250)'
+        default: '100'
+        type: string
+      archive:
+        description: 'Optional official published archive name; blank resumes newest available'
+        default: ''
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: grantlattice-irs-staging
+  cancel-in-progress: false
+jobs:
+  ingest:
+    if: github.repository == 'PgcLLC/GrantAdvisor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: philanthropy-staging
+    steps:
+      - name: Checkout staging importer, never production application
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: staging
+          persist-credentials: false
+      - name: Test private-foundation parser
+        run: python3 -m unittest discover -s tests -p 'test_irs_discovery.py'
+      - name: Import official IRS public XML archives into staging
+        env:
+          GL_IRS_INGEST_KEY: ${{ secrets.GL_IRS_INGEST_KEY }}
+          GL_IRS_PUBLISHABLE_KEY: ${{ secrets.GL_IRS_PUBLISHABLE_KEY }}
+          MAX_FILINGS: ${{ inputs.max_filings || '100' }}
+          ARCHIVE: ${{ inputs.archive || '' }}
+        run: |
+          args=(--max-filings "$MAX_FILINGS")
+          if [[ -n "$ARCHIVE" ]]; then args+=(--archive "$ARCHIVE"); fi
+          python3 scripts/irs_discovery.py "${args[@]}"

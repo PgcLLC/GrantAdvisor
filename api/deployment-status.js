@@ -12,6 +12,8 @@ const localTopics=[...publicTopics,'food security','youth and families'];
 const localStates=['',...'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' ')];
 const localTypes=['','Family foundation','Private philanthropy','Community foundation / donor funds'];
 const localVersion='20261228000600';
+const irsVersion='20261228000700';
+const irsTopics=[...localTopics,'general support','other / unspecified'];
 const cookie='__Host-gl_staging_session';
 const closed={status:'unavailable',environment:'hosted-preview',database:'not-connected',code:'BACKEND_NOT_CONFIGURED',message:'The hosted frontend is available. Secure authentication and the database integration are not yet configured.'};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -164,7 +166,9 @@ export function createHandler({env=process.env,request=fetch}={}){
         if(ready&&runtimeKey){const p=await upstream('/rest/v1/rpc/gl_pipeline_status',{method:'POST',data:{p_mac:mac('grantlattice-health-v1')}});pipeline=p.ok&&p.data?.version===pipelineVersion&&p.data?.status==='ok';}
         let local={};
         if(pipeline){try{const p=await upstream('/rest/v1/rpc/gl_local_funding_status',{method:'POST',data:{}});if(p.ok&&p.data?.status==='ok'&&p.data.version===localVersion&&Number.isInteger(p.data.catalog_count)&&p.data.catalog_count>0&&p.data.coverage_states===51)local={localFundingAccess:'catalog-v1',localFundingVersion:localVersion,localFundingCoverage:{records:p.data.catalog_count,jurisdictions:p.data.coverage_states}};}catch{ /* Optional catalog remains disabled until migrated. */ }}
-        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only',...local});
+        let philanthropy={};
+        if(local.localFundingAccess){try{const p=await upstream('/rest/v1/rpc/gl_irs_status',{method:'POST',data:{}});if(p.ok&&p.data?.version===irsVersion&&p.data.status==='ok')philanthropy={philanthropyAccess:'irs-v1',philanthropyVersion:irsVersion,philanthropyCoverage:{filings:p.data.filings,awards:p.data.awards,states:p.data.states,last_import:p.data.last_import,last_alert_run:p.data.last_alert_run}};}catch{ /* optional until migrated */ }}
+        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only',...local,...philanthropy});
       }
       if(method==='POST'){
         const h=req.headers||{};
@@ -196,6 +200,26 @@ export function createHandler({env=process.env,request=fetch}={}){
       }
       if(path==='me'&&method==='GET')return send(200,await identity(readCookie(req)));
       if(pipelineRoutes.includes(path)&&method==='POST'){const token=readCookie(req),user=await identity(token),data=await jsonBody(req,path==='document-upload'?2800000:4096);return send(200,await handlePipeline(path,user,token,data));}
+      if(['irs-search','irs-alerts','irs-watch'].includes(path)&&method==='POST'){
+        const token=readCookie(req),user=await identity(token),data=await jsonBody(req);
+        if(!runtimeKey)throw failure(503,'PIPELINE_UNAVAILABLE','Staging philanthropy configuration is incomplete.');
+        if(path==='irs-alerts'){
+          member(user,data.tenant_id,['owner','manager','reviewer','viewer']);
+          return send(200,await rpc('gl_irs_alerts',token,{p_tenant:data.tenant_id}));
+        }
+        const {state='',city='',topic='',min_amount=0,offset=0,tenant_id}=data;
+        if(!localStates.includes(state)||typeof city!=='string'||city.length>100||/[\u0000-\u001f\u007f]/.test(city)||!irsTopics.includes(topic)||typeof min_amount!=='number'||!Number.isFinite(min_amount)||min_amount<0||min_amount>1e12||!Number.isSafeInteger(offset)||offset<0||offset>5000)throw failure(400,'INVALID_REQUEST','Choose valid historical funding filters.');
+        if(path==='irs-watch'){
+          member(user,tenant_id,['owner','manager']);
+          if(typeof data.enabled!=='boolean'||!Number.isSafeInteger(data.revision)||data.revision<0||(data.enabled&&!state&&!city.trim()&&!topic))throw failure(400,'INVALID_REQUEST','Choose a location or topic before enabling alerts.');
+          return send(200,await rpc('gl_irs_watch_set',token,{p_tenant:tenant_id,p_state:state,p_city:city.trim(),p_topic:topic,p_min:min_amount,p_enabled:data.enabled,p_revision:data.revision}));
+        }
+        if(!user.platform_role&&!user.memberships.length)throw failure(403,'ACCESS_DENIED','Create your authorized workspace first.');
+        if(tenant_id!==undefined&&tenant_id!==null)member(user,tenant_id,['owner','manager','reviewer','viewer']);
+        const result=await rpc('gl_irs_search',token,{p_state:state,p_city:city.trim(),p_topic:topic,p_min:min_amount,p_offset:offset});
+        if(tenant_id){const org=(await rpc('gl_workspace_snapshot',token,{p_tenant_id:tenant_id})).organization;return send(200,{...result,records:result.records.map(o=>({...o,match:match(org,{sector:o.topics.join(' '),description:''})}))});}
+        return send(200,result);
+      }
       if(['local-funding-search','local-funding-save'].includes(path)&&method==='POST'){
         const token=readCookie(req),user=await identity(token),data=await jsonBody(req);
         if(!runtimeKey)throw failure(503,'PIPELINE_UNAVAILABLE','Staging catalog configuration is incomplete.');
