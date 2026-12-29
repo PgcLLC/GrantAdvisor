@@ -1,0 +1,36 @@
+name: GrantLattice County SQL smoke test (ephemeral)
+on:
+  push:
+    branches: [staging]
+    paths:
+      - 'supabase/migrations/20261228000800_irs_county_matching.sql'
+      - 'tests/irs_county_sql_*.sql'
+      - '.github/workflows/irs-county-sql-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sql:
+    if: github.repository == 'PgcLLC/GrantAdvisor' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: county-fixture-only
+          POSTGRES_DB: county_fixture
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres -d county_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile and test migration with only synthetic data
+        env:
+          PGPASSWORD: county-fixture-only
+        run: |
+          psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f tests/irs_county_sql_setup.sql
+          psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f supabase/migrations/20261228000800_irs_county_matching.sql
+          psql -h localhost -U postgres -d county_fixture -v ON_ERROR_STOP=1 -f tests/irs_county_sql_assert.sql
