@@ -1,0 +1,40 @@
+name: GrantAdvisor staging multi-location health check
+on:
+  push:
+    branches: [staging]
+    paths:
+      - '.github/workflows/staging-multi-location-health.yml'
+      - 'api/deployment-status.js'
+      - 'supabase/migrations/20261229000100_multi_location_funding.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  health:
+    if: github.repository == 'PgcLLC/GrantAdvisor' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 5
+    steps:
+      - name: Verify the existing staging deployment and database marker without modifying data
+        env:
+          VERCEL_PREVIEW_BYPASS: ${{ secrets.VERCEL_PREVIEW_BYPASS }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const site='https://grantadvisor-env-staging-velopde.vercel.app';
+          const headers=process.env.VERCEL_PREVIEW_BYPASS?{'x-vercel-protection-bypass':process.env.VERCEL_PREVIEW_BYPASS}:{};
+          const get=async path=>fetch(site+path,{headers,redirect:'error',signal:AbortSignal.timeout(20000)});
+          const health=await get('/api/v1/health');
+          assert.equal(health.status,200,'Staging health request failed');
+          const data=await health.json();
+          const verification={environment:data.environment,database:data.database,workspaceAccess:data.workspaceAccess,philanthropyAccess:data.philanthropyAccess,countyMatchingAccess:data.countyMatchingAccess,multiFundingAccess:data.multiFundingAccess,multiFundingCountyReady:data.multiFundingCountyReady};
+          console.log(JSON.stringify(verification));
+          assert.equal(data.environment,'staging-identity');
+          assert.equal(data.database,'supabase');
+          assert.equal(data.workspaceAccess,'workspace-v2');
+          assert.equal(data.multiFundingAccess,'portfolios-v1','Multi-location migration not visible to staging');
+          assert.equal(data.multiFundingCountyReady,true,'Census county reference is not ready');
+          assert.equal((await get('/api/v1/me')).status,401,'Anonymous identity endpoint must be denied');
+          console.log('PASS: staging recognizes the multi-location migration and county reference; unauthenticated identity denied.');
+          JS
