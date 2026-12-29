@@ -15,6 +15,7 @@ const localVersion='20261228000600';
 const irsVersion='20261228000700';
 const irsCountyVersion='20261228000800';
 const multiFundingVersion='20261229000100';
+const governmentFundingVersion='20261229000200';
 const irsTopics=[...localTopics,'general support','other / unspecified'];
 const cookie='__Host-gl_staging_session';
 const closed={status:'unavailable',environment:'hosted-preview',database:'not-connected',code:'BACKEND_NOT_CONFIGURED',message:'The hosted frontend is available. Secure authentication and the database integration are not yet configured.'};
@@ -186,7 +187,9 @@ export function createHandler({env=process.env,request=fetch}={}){
         if(philanthropy.philanthropyAccess){try{const p=await upstream('/rest/v1/rpc/gl_irs_county_status',{method:'POST',data:{}});if(p.ok&&p.data?.version===irsCountyVersion&&p.data.status==='ok'&&p.data.jurisdictions===51&&p.data.counties>=3000&&p.data.places>=30000)counties={countyMatchingAccess:'census-2020-v1',countyMatchingCoverage:{vintage:p.data.vintage,counties:p.data.counties,places:p.data.places,jurisdictions:p.data.jurisdictions}};}catch{ /* Existing city search remains available. */ }}
         let multi={};
         if(philanthropy.philanthropyAccess){try{const p=await upstream('/rest/v1/rpc/gl_multi_funding_status',{method:'POST',data:{}});if(p.ok&&p.data?.version===multiFundingVersion&&p.data.status==='ok')multi={multiFundingAccess:'portfolios-v1',multiFundingCountyReady:p.data.county_ready===true};}catch{/* New feature remains unavailable until migrated. */}}
-        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only',...local,...philanthropy,...counties,...multi});
+        let government={};
+        if(multi.multiFundingAccess){try{const p=await upstream('/rest/v1/rpc/gl_funding_intelligence_status',{method:'POST',data:{}});if(p.ok&&p.data?.version===governmentFundingVersion&&p.data.status==='ok'&&Number.isInteger(p.data.records)&&p.data.records>0)government={fundingIntelligenceAccess:'government-v1',fundingIntelligenceCoverage:p.data};}catch{/* Optional until migrated. */}}
+        return send(200,{status:'ok',environment:'staging-identity',database:'supabase',schemaVersion:pipeline?pipelineVersion:ready?workspaceVersion:version,auth:'invitation-only',workspaceAccess:pipeline?'workspace-v2':ready?'workspace-v1':'identity-only',...local,...philanthropy,...counties,...multi,...government});
       }
       if(method==='POST'){
         const h=req.headers||{};
@@ -241,9 +244,10 @@ export function createHandler({env=process.env,request=fetch}={}){
         }
         if(!user.platform_role&&!user.memberships.length)throw failure(403,'ACCESS_DENIED','Create your authorized workspace first.');
         if(tenant!=null)member(user,tenant,['owner','manager','reviewer','viewer']);
-        if(!['local','history'].includes(source)||!['','actionable','upcoming','research'].includes(status))throw failure(400,'INVALID_REQUEST','Choose a valid funding source.');
+        const {level='',applicant=''}=data;
+        if(!['local','government','all','history'].includes(source)||!['','actionable','upcoming','research'].includes(status)||!['','State government','County government','Municipal government'].includes(level)||(source!=='government'&&level!=='')||!['','nonprofit','government','education','business','individual','other'].includes(applicant)||(source==='history'&&applicant!==''))throw failure(400,'INVALID_REQUEST','Choose a valid funding source.');
         const args={p_scopes:scopes,p_topic:topic,p_min:min_amount,p_offset:offset};
-        const result=source==='local'?await rpc('gl_multi_local_search',token,{...args,p_status:status}):await rpc('gl_multi_history_search',token,args);
+        const result=source==='history'?await rpc('gl_multi_history_search',token,args):source==='local'&&!applicant?await rpc('gl_multi_local_search',token,{...args,p_status:status}):await rpc('gl_multi_catalog_search',token,{...args,p_status:status,p_source:source,p_level:level,p_applicant:applicant});
         return send(200,result);
       }
       if(['irs-search','irs-alerts','irs-watch','irs-counties'].includes(path)&&method==='POST'){

@@ -11,7 +11,7 @@ function fake(role='owner',platform=null){
   const name=url.split('/').at(-1),data=JSON.parse(opts.body||'{}');calls.push({name,data});
   if(name==='user')return Response.json({id,email_confirmed_at:'2026-01-01'});
   if(name==='gl_session_context')return Response.json({id,auth_user_id:id,name:'Fixture',platform_role:platform,memberships:[{id:tenant,name:'Fixture org',role}]});
-  if(name==='gl_multi_local_search'||name==='gl_multi_history_search')return Response.json({records:[],offset:data.p_offset,total:0});
+  if(name==='gl_multi_local_search'||name==='gl_multi_history_search'||name==='gl_multi_catalog_search')return Response.json({records:[],offset:data.p_offset,total:0});
   if(name==='gl_multi_watch_list')return Response.json({profiles:[],inbox:{history:[],deadlines:[]}});
   if(name==='gl_multi_watch_save')return Response.json({id:profile,saved:true});
   if(name==='gl_multi_watch_delete')return Response.json({deleted:true});
@@ -48,4 +48,13 @@ test('only workspace owners/managers can save/delete; tenant reviewers can read 
  assert.equal((await fake('owner','operator').call('multi-watch-list',{tenant_id:tenant})).status,403);
  assert.equal((await call('multi-watch-list',{tenant_id:tenant},{origin:'https://other.example'})).status,403);
  assert.equal((await call('multi-watch-list',{tenant_id:tenant},{cookie:''})).status,401);
+});
+
+test('government and combined searches use validated government-level and applicant filters',async()=>{
+ const {call,calls}=fake();
+ assert.equal((await call('multi-funding-search',{tenant_id:tenant,locations,source:'government',level:'Municipal government',applicant:'nonprofit',status:'actionable'})).status,200);
+ assert.deepEqual(calls.at(-1),{name:'gl_multi_catalog_search',data:{p_scopes:locations,p_topic:'',p_min:0,p_offset:0,p_status:'actionable',p_source:'government',p_level:'Municipal government',p_applicant:'nonprofit'}});
+ assert.equal((await call('multi-funding-search',{locations,source:'all'})).status,200);
+ assert.equal(calls.at(-1).data.p_source,'all');
+ for(const extra of [{source:'all',level:'County government'},{source:'government',level:'Federal'},{source:'government',applicant:'unrecognized'},{source:'history',applicant:'nonprofit'}])assert.equal((await call('multi-funding-search',{locations,...extra})).status,400);
 });

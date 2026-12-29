@@ -18,7 +18,7 @@ await page.route('http://grantlattice.test/**',async route=>{
  if(path.startsWith('/api/v1/')){
   const name=path.slice('/api/v1/'.length),body=route.request().postDataJSON()||{};calls.push({name,body});
   const api={
-   health:{status:'ok',environment:'staging-identity',workspaceAccess:'workspace-v2',localFundingAccess:'catalog-v1',philanthropyAccess:'irs-v1',philanthropyCoverage:status,countyMatchingAccess:'census-2020-v1',countyMatchingCoverage:{vintage:'2020 Census',counties:3143},multiFundingAccess:'portfolios-v1',multiFundingCountyReady:true},
+   health:{status:'ok',environment:'staging-identity',workspaceAccess:'workspace-v2',localFundingAccess:'catalog-v1',philanthropyAccess:'irs-v1',philanthropyCoverage:status,countyMatchingAccess:'census-2020-v1',countyMatchingCoverage:{vintage:'2020 Census',counties:3143},multiFundingAccess:'portfolios-v1',multiFundingCountyReady:true,fundingIntelligenceAccess:'government-v1',fundingIntelligenceCoverage:{records:30,states:9,state_programs:11,county_programs:8,municipal_programs:11,actionable_or_upcoming:11,directories:13,review_due:0,alert_scheduler:{active:true,last_status:'succeeded'}}},
    me:{id:'fixture-user',name:'Test owner',platform_role:null,memberships:[{id:tenant,name:'Test nonprofit',role:'owner'}]},
    workspace:{kind:'customer',role:'owner',organization:{name:'Test nonprofit',legal_type:'Nonprofit',geography:'US',currency:'USD',mission:'Education'},grants:[],cases:[],consultants:[]},
    pipeline:{grants:[],documents:[],alerts:[]},
@@ -95,10 +95,14 @@ try{
  await page.locator(multi+' select[name=new_state]').selectOption('CA');
  await page.getByRole('button',{name:'Add location',exact:true}).click();
  assert.equal(await page.locator('[data-multi-remove]').count(),3);
+ await page.locator(multi+' select[name=source]').selectOption('government');
+ await page.locator(multi+' select[name=level]').selectOption('Municipal government');
+ await page.locator(multi+' select[name=applicant]').selectOption('nonprofit');
  await page.getByRole('button',{name:'Search selected locations'}).click();
  await page.getByText('0 distinct reviewed leads', {exact:false}).waitFor();
  const scopes=[{state:'FL',kind:'city',value:'Miami'},{state:'FL',kind:'county',value:'12086'},{state:'CA',kind:'state',value:''}];
- assert.deepEqual(calls.filter(c=>c.name==='multi-funding-search').at(-1).body.locations,scopes);
+ const governmentSearch=calls.filter(c=>c.name==='multi-funding-search').at(-1).body;
+ assert.deepEqual(governmentSearch.locations,scopes);assert.equal(governmentSearch.source,'government');assert.equal(governmentSearch.level,'Municipal government');assert.equal(governmentSearch.applicant,'nonprofit');
  await page.locator(multi+' input[name=profile_name]').fill('East & West');
  await page.locator(multi+' select[name=cadence]').selectOption('weekly');
  await page.getByRole('button',{name:'Save portfolio',exact:true}).click();
